@@ -16,6 +16,7 @@ from src.checker import BaseChecker, CheckerMode, FloatToleranceChecker, OutputC
 from src.compiler import CompilationError, CompilerManager
 from src.config import ExecutionLimits
 from src.engine import NativeEngine, get_engine
+from src.path_diagnostics import collect_path_diagnosis
 from src.runner import BatchRunner
 from src.sdk import Fuzzer, Minimizer
 
@@ -671,6 +672,7 @@ def doctor_command(args: argparse.Namespace | None = None) -> int:
     cache_dir = CompilerManager.BUILD_DIR
     cache_count = len(list(cache_dir.glob("*.*"))) if cache_dir.is_dir() else 0
     update_tag = check_for_updates()
+    path_diag = collect_path_diagnosis()
 
     if args is not None and getattr(args, "json", False):
         payload = {
@@ -685,6 +687,7 @@ def doctor_command(args: argparse.Namespace | None = None) -> int:
             "compilers": compilers,
             "build_cache_count": cache_count,
             "update_available": update_tag,
+            "path_diagnostics": path_diag.to_dict(),
         }
         print(json.dumps(payload, indent=2))
         return 0
@@ -703,6 +706,25 @@ def doctor_command(args: argparse.Namespace | None = None) -> int:
         print(
             f"  |  Update Alert  : {Color.YELLOW}★ New version available: v{VERSION} -> {update_tag}{Color.RESET}"
         )
+
+    print(
+        f"  {Color.CYAN}+-------------------------------------------------------------+{Color.RESET}"
+    )
+    print("  | PATH & Installation Health:")
+    path_badge_color = (
+        Color.GREEN
+        if path_diag.status == "PASS"
+        else (Color.YELLOW if path_diag.status == "WARN" else Color.RED)
+    )
+    active_exe_label = path_diag.active_executable or "Not resolved on PATH"
+    print(
+        f"  |  - PATH Status : {path_badge_color}{path_diag.status}{Color.RESET} ({active_exe_label})"
+    )
+    for issue in path_diag.issues:
+        sev_color = Color.RED if issue.severity == "FAIL" else Color.YELLOW
+        print(f"  |    [{sev_color}{issue.severity}{Color.RESET}] {issue.summary}")
+        print(f"  |           Why : {issue.why}")
+        print(f"  |           Fix : {issue.recovery}")
 
     print(
         f"  {Color.CYAN}+-------------------------------------------------------------+{Color.RESET}"
