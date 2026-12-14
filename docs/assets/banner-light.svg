@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 220" width="960" height="220" role="img" aria-label="Aestra — Deterministic Local Judge and Fuzzer">
+  <defs>
+    <linearGradient id="bgLight" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f8fafc" />
+      <stop offset="55%" stop-color="#eff6ff" />
+      <stop offset="100%" stop-color="#f1f5f9" />
+    </linearGradient>
+    <radialGradient id="glowLight" cx="14%" cy="22%" r="55%">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#f8fafc" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="accentLight" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2563eb" />
+      <stop offset="100%" stop-color="#0891b2" />
+    </linearGradient>
+  </defs>
+
+  <rect width="960" height="220" rx="18" fill="url(#bgLight)" stroke="#cbd5e1" stroke-width="1.5" />
+  <rect width="960" height="220" rx="18" fill="url(#glowLight)" />
+
+  <!-- Subtle telemetry grid lines -->
+  <g stroke="#94a3b8" stroke-opacity="0.16" stroke-width="1">
+    <line x1="0" y1="55" x2="960" y2="55" />
+    <line x1="0" y1="110" x2="960" y2="110" />
+    <line x1="0" y1="165" x2="960" y2="165" />
+    <line x1="240" y1="0" x2="240" y2="220" />
+    <line x1="480" y1="0" x2="480" y2="220" />
+    <line x1="720" y1="0" x2="720" y2="220" />
+  </g>
+
+  <!-- Stylized Aestra mark matching assets/aestra.png -->
+  <g transform="translate(56, 38)">
+    <rect x="0" y="0" width="144" height="144" rx="30" fill="#07122b" stroke="#2563eb" stroke-width="2" />
+    <path d="M72 26 L112 114 L90 114 L72 72 L54 114 L32 114 Z" fill="#ffffff" />
+    <path d="M72 76 L83 96 L72 91 L61 96 Z" fill="#07122b" />
+  </g>
+
+  <!-- Title & Tagline -->
+  <text x="234" y="96" font-family="Segoe UI, Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="56" font-weight="800" letter-spacing="-1.2" fill="#0f172a">
+    Aestra
+  </text>
+  <rect x="430" y="56" width="84" height="28" rx="14" fill="#dbeafe" stroke="#2563eb" stroke-width="1" />
+  <text x="472" y="75" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="600" fill="#1d4ed8">
+    v0.2.1
+  </text>
+
+  <text x="234" y="136" font-family="Segoe UI, Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="20" font-weight="400" fill="#334155">
+    Deterministic local judge, concurrent fuzzer &amp; DDmin minimizer
+  </text>
+  <rect x="234" y="156" width="220" height="3.5" rx="2" fill="url(#accentLight)" />
+  <text x="234" y="182" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" fill="#475569">
+    Rust POSIX Kernel Core  |  Windows Kernel Telemetry  |  C++ · C · Rust · Go · Python
+  </text>
+</svg>

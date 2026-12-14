@@ -16,6 +16,7 @@ from src.checker import BaseChecker, CheckerMode, FloatToleranceChecker, OutputC
 from src.compiler import CompilationError, CompilerManager
 from src.config import ExecutionLimits
 from src.engine import NativeEngine, get_engine
+from src.path_diagnostics import collect_path_diagnosis
 from src.quickstart import (
     SUPPORTED_LANGUAGES,
     check_language_compiler_ready,
@@ -30,7 +31,7 @@ from src.quickstart import (
 from src.runner import BatchRunner
 from src.sdk import Fuzzer, Minimizer
 
-VERSION = "1.1.2"
+VERSION = "0.2.1"
 
 
 def _discover_default_cases_dir(source_path: Path) -> Path | None:
@@ -198,6 +199,35 @@ if os.environ.get("NO_COLOR") is not None:
     Color.disable()
 
 
+_ASCII_CONSOLE_TRANSLATION = str.maketrans(
+    {
+        "╭": "+",
+        "╮": "+",
+        "╰": "+",
+        "╯": "+",
+        "─": "-",
+        "│": "|",
+        "•": "*",
+        "★": "*",
+        "✦": "*",
+        "❯": ">",
+    }
+)
+
+
+def _safe_console_text(text: str) -> str:
+    """Renders text safely on non-UTF8 consoles (e.g., Windows cp1252) without encoding crashes."""
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    try:
+        text.encode(encoding)
+        return text
+    except (UnicodeEncodeError, LookupError):
+        translated = text.translate(_ASCII_CONSOLE_TRANSLATION)
+        return translated.encode(encoding, errors="replace").decode(
+            encoding, errors="replace"
+        )
+
+
 def _clean_path_input(raw: str | Path) -> Path:
     if isinstance(raw, Path):
         return raw
@@ -209,25 +239,45 @@ def _clean_path_input(raw: str | Path) -> Path:
 
 
 def _validate_source_file(path: Path) -> str | None:
+    """Validates that a target path exists, is a regular file, and contains non-empty source code."""
     if not path.exists():
         return f"Target '{path}' not found."
     if not path.is_file():
         return f"Target '{path}' is a directory, not a file."
     try:
-        if path.stat().st_size == 0:
+        file_size = path.stat().st_size
+        if file_size == 0:
             return (
-                f"Target file '{path.name}' is empty (0 bytes). "
-                f"Please add your solution code to the file before executing."
+                f"{path.name} is empty (0 bytes). Add your solution code and run again."
             )
-        if (
-            path.suffix.lower() in (".py", ".cpp", ".c", ".cc", ".rs", ".go")
-            and path.stat().st_size < 50_000
-        ):
-            content = path.read_text(encoding="utf-8", errors="ignore").strip()
-            if not content:
+
+        source_exts = (
+            CompilerManager.SOURCE_EXTENSIONS | CompilerManager.PYTHON_EXTENSIONS
+        )
+        if path.suffix.lower() in source_exts:
+            saw_bom = False
+            saw_non_ws = False
+            with open(path, "rb") as f:
+                first_chunk = True
+                while chunk := f.read(65536):
+                    if first_chunk:
+                        first_chunk = False
+                        if chunk.startswith(b"\xef\xbb\xbf"):
+                            saw_bom = True
+                            chunk = chunk[3:]
+                    if chunk.strip(b" \t\r\n\v\f"):
+                        saw_non_ws = True
+                        break
+
+            if not saw_non_ws:
+                if saw_bom and file_size == 3:
+                    return (
+                        f"{path.name} contains only a UTF-8 BOM. "
+                        "Add your solution code and run again."
+                    )
                 return (
-                    f"Target file '{path.name}' contains only whitespace. "
-                    f"Please add your solution code to the file before executing."
+                    f"{path.name} contains only whitespace. "
+                    "Add your solution code and run again."
                 )
     except OSError as err:
         return f"Cannot read '{path}': {err}"
@@ -588,6 +638,55 @@ def _execute_new_workflow(args: argparse.Namespace) -> tuple[int, Path | None]:
     return 0, sol_path
 
 
+def _emit_cli_error(command: str, message: str, args: argparse.Namespace) -> int:
+    """Emits a pre-execution error respecting --json contracts and NO_COLOR."""
+    if getattr(args, "json", False):
+        engine = get_engine()
+        payload: dict[str, object]
+        if command == "run":
+            payload = {
+                "status": "ERROR",
+                "is_success": False,
+                "cpu_time_ms": 0.0,
+                "peak_memory_mb": 0.0,
+                "exit_code": 1,
+                "stdout": "",
+                "stderr": message,
+                "error_message": message,
+                "engine": engine.engine_name,
+                "engine_precision": engine.precision_disclosure,
+            }
+        elif command == "test":
+            payload = {
+                "overall_verdict": "ERROR",
+                "passed": 0,
+                "total": 0,
+                "total_cpu_time_ms": 0.0,
+                "max_peak_memory_mb": 0.0,
+                "is_all_passed": False,
+                "error_message": message,
+                "engine": engine.engine_name,
+                "engine_precision": engine.precision_disclosure,
+                "results": [],
+            }
+        else:
+            payload = {
+                "found_bug": False,
+                "iterations_run": 0,
+                "failing_input": None,
+                "minimized_input": None,
+                "oracle_output": None,
+                "error_message": message,
+                "engine": engine.engine_name,
+                "engine_precision": engine.precision_disclosure,
+            }
+        print(json.dumps(payload, indent=2))
+        return 1
+
+    print(f"{Color.RED}error:{Color.RESET} {message}", file=sys.stderr)
+    return 1
+
+
 def run_command(args: argparse.Namespace) -> int:
     resolved, resolve_err = _resolve_target_path(
         getattr(args, "binary", None), "run", args
@@ -615,17 +714,18 @@ def run_command(args: argparse.Namespace) -> int:
     raw_path = resolved
     validation_err = _validate_source_file(raw_path)
     if validation_err:
-        print(f"Error: {validation_err}", file=sys.stderr)
-        return 1
+        return _emit_cli_error("run", validation_err, args)
 
     try:
         comp_res = CompilerManager.prepare(raw_path)
         source_path = comp_res.executable_path
-        if not comp_res.cached:
+        if not comp_res.cached and not getattr(args, "json", False):
             print(
                 f"  {Color.CYAN}[Compiled]{Color.RESET} {raw_path.name} -> {source_path.name}"
             )
     except CompilationError as e:
+        if getattr(args, "json", False):
+            return _emit_cli_error("run", e.message, args)
         print(
             f"\n  {Color.RED}[COMPILATION_ERROR]{Color.RESET}\n{e.message}",
             file=sys.stderr,
@@ -716,17 +816,18 @@ def test_command(args: argparse.Namespace) -> int:
     raw_path = resolved
     validation_err = _validate_source_file(raw_path)
     if validation_err:
-        print(f"Error: {validation_err}", file=sys.stderr)
-        return 1
+        return _emit_cli_error("test", validation_err, args)
 
     try:
         comp_res = CompilerManager.prepare(raw_path)
         source_path = comp_res.executable_path
-        if not comp_res.cached:
+        if not comp_res.cached and not getattr(args, "json", False):
             print(
                 f"  {Color.CYAN}[Compiled]{Color.RESET} {raw_path.name} -> {source_path.name}"
             )
     except CompilationError as e:
+        if getattr(args, "json", False):
+            return _emit_cli_error("test", e.message, args)
         print(
             f"\n  {Color.RED}[COMPILATION_ERROR]{Color.RESET}\n{e.message}",
             file=sys.stderr,
@@ -741,16 +842,17 @@ def test_command(args: argparse.Namespace) -> int:
         if discovered is not None:
             cases_dir = discovered
         else:
-            print(
-                "Error: No cases directory specified with --cases, and none of "
+            return _emit_cli_error(
+                "test",
+                "No cases directory specified with --cases, and none of "
                 "('cases/', 'testcases/', 'tests/') were auto-discovered.",
-                file=sys.stderr,
+                args,
             )
-            return 1
 
     if not cases_dir.is_dir():
-        print(f"Error: Cases directory '{cases_dir}' not found.", file=sys.stderr)
-        return 1
+        return _emit_cli_error(
+            "test", f"Cases directory '{cases_dir}' not found.", args
+        )
 
     mode_str = args.mode.lower()
     epsilon_val = getattr(args, "epsilon", 1e-4)
@@ -775,11 +877,11 @@ def test_command(args: argparse.Namespace) -> int:
     runner = BatchRunner()
     cases = runner.discover_test_cases(cases_dir)
     if not cases:
-        print(
+        return _emit_cli_error(
+            "test",
             f"No test cases (*.in with matching *.out/*.ans) found in '{cases_dir}'.",
-            file=sys.stderr,
+            args,
         )
-        return 1
 
     workers = getattr(args, "workers", 1) or 1
     worker_label = f", {workers} workers" if workers > 1 else ""
@@ -903,28 +1005,24 @@ def fuzz_command(args: argparse.Namespace) -> int:
     raw_path = resolved
     validation_err = _validate_source_file(raw_path)
     if validation_err:
-        print(f"Error: {validation_err}", file=sys.stderr)
-        return 1
+        return _emit_cli_error("fuzz", validation_err, args)
 
     try:
         comp_res = CompilerManager.prepare(raw_path)
         target_exec = comp_res.executable_path
     except CompilationError as e:
-        print(f"Error: {e.message}", file=sys.stderr)
-        return 1
+        return _emit_cli_error("fuzz", e.message, args)
 
     oracle_path = _clean_path_input(args.oracle) if args.oracle else None
     if oracle_path is not None:
         val_err = _validate_source_file(oracle_path)
         if val_err:
-            print(f"Error with oracle: {val_err}", file=sys.stderr)
-            return 1
+            return _emit_cli_error("fuzz", f"Oracle error: {val_err}", args)
         try:
             oracle_comp = CompilerManager.prepare(oracle_path)
             oracle_path = oracle_comp.executable_path
         except CompilationError as e:
-            print(f"Error compiling oracle: {e.message}", file=sys.stderr)
-            return 1
+            return _emit_cli_error("fuzz", f"Error compiling oracle: {e.message}", args)
 
     workers = getattr(args, "workers", 1)
     iterations = getattr(args, "iterations", 50)
@@ -1037,6 +1135,7 @@ def doctor_command(args: argparse.Namespace | None = None) -> int:
     cache_dir = CompilerManager.BUILD_DIR
     cache_count = len(list(cache_dir.glob("*.*"))) if cache_dir.is_dir() else 0
     update_tag = check_for_updates()
+    path_diag = collect_path_diagnosis()
 
     if args is not None and getattr(args, "json", False):
         payload = {
@@ -1051,6 +1150,7 @@ def doctor_command(args: argparse.Namespace | None = None) -> int:
             "compilers": compilers,
             "build_cache_count": cache_count,
             "update_available": update_tag,
+            "path_diagnostics": path_diag.to_dict(),
         }
         print(json.dumps(payload, indent=2))
         return 0
@@ -1067,8 +1167,29 @@ def doctor_command(args: argparse.Namespace | None = None) -> int:
 
     if update_tag:
         print(
-            f"  |  Update Alert  : {Color.YELLOW}★ New version available: v{VERSION} -> {update_tag}{Color.RESET}"
+            _safe_console_text(
+                f"  |  Update Alert  : {Color.YELLOW}★ New version available: v{VERSION} -> {update_tag}{Color.RESET}"
+            )
         )
+
+    print(
+        f"  {Color.CYAN}+-------------------------------------------------------------+{Color.RESET}"
+    )
+    print("  | PATH & Installation Health:")
+    path_badge_color = (
+        Color.GREEN
+        if path_diag.status == "PASS"
+        else (Color.YELLOW if path_diag.status == "WARN" else Color.RED)
+    )
+    active_exe_label = path_diag.active_executable or "Not resolved on PATH"
+    print(
+        f"  |  - PATH Status : {path_badge_color}{path_diag.status}{Color.RESET} ({active_exe_label})"
+    )
+    for issue in path_diag.issues:
+        sev_color = Color.RED if issue.severity == "FAIL" else Color.YELLOW
+        print(f"  |    [{sev_color}{issue.severity}{Color.RESET}] {issue.summary}")
+        print(f"  |           Why : {issue.why}")
+        print(f"  |           Fix : {issue.recovery}")
 
     print(
         f"  {Color.CYAN}+-------------------------------------------------------------+{Color.RESET}"
@@ -1098,13 +1219,15 @@ def uninstall_command(_args: argparse.Namespace | None = None) -> int:
             install_dir = fallback_dir
 
     print(
-        f"\n  {Color.YELLOW}╭─ Aestra Uninstaller Wizard ───────────────────────────────────╮{Color.RESET}\n"
-        f"  {Color.YELLOW}│{Color.RESET}  Cleanly removes Aestra binaries, PATH entries, and shortcuts {Color.YELLOW}│{Color.RESET}\n"
-        f"  {Color.YELLOW}╰───────────────────────────────────────────────────────────────╯{Color.RESET}\n"
-        f"  {Color.GRAY}Installation Footprint:{Color.RESET}\n"
-        f"    • Program Location : {install_dir}\n"
-        f"    • Local User Cache : {Path.home() / '.aestra'}\n"
-        f"    • Environment      : User PATH & Desktop/Start Menu Shortcuts\n"
+        _safe_console_text(
+            f"\n  {Color.YELLOW}╭─ Aestra Uninstaller Wizard ───────────────────────────────────╮{Color.RESET}\n"
+            f"  {Color.YELLOW}│{Color.RESET}  Cleanly removes Aestra binaries, PATH entries, and shortcuts {Color.YELLOW}│{Color.RESET}\n"
+            f"  {Color.YELLOW}╰───────────────────────────────────────────────────────────────╯{Color.RESET}\n"
+            f"  {Color.GRAY}Installation Footprint:{Color.RESET}\n"
+            f"    • Program Location : {install_dir}\n"
+            f"    • Local User Cache : {Path.home() / '.aestra'}\n"
+            f"    • Environment      : User PATH & Desktop/Start Menu Shortcuts\n"
+        )
     )
 
     try:
@@ -1215,7 +1338,7 @@ def _interactive_resolve_source(prompt_text: str) -> Path | None:
 
 def interactive_shell() -> int:
     """Launches an interactive console window for Aestra."""
-    print(SHELL_HEADER)
+    print(_safe_console_text(SHELL_HEADER))
     if not is_aestra_discoverable_on_path():
         print(
             f"  {Color.YELLOW}[PATH Tip]{Color.RESET} 'aestra' was not detected on your system PATH. "
@@ -1224,11 +1347,13 @@ def interactive_shell() -> int:
     update_tag = check_for_updates()
     if update_tag:
         print(
-            f"  {Color.YELLOW}╭───────────────────────────────────────────────────────────────╮\n"
-            f"  │  {Color.BOLD}★ UPDATE AVAILABLE:{Color.RESET} {Color.YELLOW}v{VERSION} -> {update_tag:<32}{Color.YELLOW}│\n"
-            f"  │  Run 'winget upgrade Aestra' or download from:              │\n"
-            f"  │  https://github.com/Elitsuv/aestra/releases                │\n"
-            f"  ╰───────────────────────────────────────────────────────────────╯{Color.RESET}\n"
+            _safe_console_text(
+                f"  {Color.YELLOW}╭───────────────────────────────────────────────────────────────╮\n"
+                f"  │  {Color.BOLD}★ UPDATE AVAILABLE:{Color.RESET} {Color.YELLOW}v{VERSION} -> {update_tag:<32}{Color.YELLOW}│\n"
+                f"  │  Run 'winget upgrade Aestra' or download from:              │\n"
+                f"  │  https://github.com/Elitsuv/aestra/releases                │\n"
+                f"  ╰───────────────────────────────────────────────────────────────╯{Color.RESET}\n"
+            )
         )
     engine = get_engine()
     engine_name = (
@@ -1244,14 +1369,16 @@ def interactive_shell() -> int:
         else "Not set (select [8] or run 'lang')"
     )
     print(
-        f"  {Color.CYAN}╭─ System Environment ──────────────────────────────────────────╮{Color.RESET}\n"
-        f"  {Color.CYAN}│{Color.RESET}  Active Sandbox : {Color.GREEN}{engine_name:<46}{Color.RESET}{Color.CYAN}│{Color.RESET}\n"
-        f"  {Color.CYAN}│{Color.RESET}  Host Platform  : {host_info:<46}{Color.CYAN}│{Color.RESET}\n"
-        f"  {Color.CYAN}│{Color.RESET}  Default Lang   : {pref_label:<46}{Color.CYAN}│{Color.RESET}\n"
-        f"  {Color.CYAN}╰───────────────────────────────────────────────────────────────╯{Color.RESET}\n"
+        _safe_console_text(
+            f"  {Color.CYAN}╭─ System Environment ──────────────────────────────────────────╮{Color.RESET}\n"
+            f"  {Color.CYAN}│{Color.RESET}  Active Sandbox : {Color.GREEN}{engine_name:<46}{Color.RESET}{Color.CYAN}│{Color.RESET}\n"
+            f"  {Color.CYAN}│{Color.RESET}  Host Platform  : {host_info:<46}{Color.CYAN}│{Color.RESET}\n"
+            f"  {Color.CYAN}│{Color.RESET}  Default Lang   : {pref_label:<46}{Color.CYAN}│{Color.RESET}\n"
+            f"  {Color.CYAN}╰───────────────────────────────────────────────────────────────╯{Color.RESET}\n"
+        )
     )
 
-    menu = (
+    menu = _safe_console_text(
         f"  {Color.CYAN}╭─ Quick Actions ───────────────────────────────────────────────╮{Color.RESET}\n"
         f"  {Color.CYAN}│{Color.RESET}  {Color.CYAN}[1]{Color.RESET} {Color.BOLD}Run Solution{Color.RESET}     Benchmark source or binary (.cpp, .py)    {Color.CYAN}│{Color.RESET}\n"
         f"  {Color.CYAN}│{Color.RESET}  {Color.CYAN}[2]{Color.RESET} {Color.BOLD}Batch Test{Color.RESET}       Test solution against cases/ directory    {Color.CYAN}│{Color.RESET}\n"
@@ -1813,7 +1940,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "interactive":
         return interactive_shell()
     else:
-        print(BANNER)
+        print(_safe_console_text(BANNER))
         parser.print_help()
         return 0
 
