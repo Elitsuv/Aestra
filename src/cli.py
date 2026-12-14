@@ -19,7 +19,7 @@ from src.engine import NativeEngine, get_engine
 from src.runner import BatchRunner
 from src.sdk import Fuzzer, Minimizer
 
-VERSION = "1.1.2"
+VERSION = "0.2.1"
 
 
 def _discover_default_cases_dir(source_path: Path) -> Path | None:

@@ -1,41 +1,60 @@
-# Aestra
-Deterministic local judge, concurrent fuzzer, and test-case minimizer with microsecond kernel telemetry.
+<div align="center">
 
-[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![CI](https://github.com/Elitsuv/aestra/actions/workflows/ci.yml/badge.svg)](https://github.com/Elitsuv/aestra/actions/workflows/ci.yml)
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-light.svg">
+    <img alt="Aestra — Deterministic Local Judge and Concurrent Fuzzer" src="docs/assets/banner-light.svg" width="100%">
+  </picture>
+
+  <br><br>
+
+  <img src="assets/aestra.png" width="56" alt="Aestra Icon">
+
+  <h3>Deterministic local judge, concurrent fuzzer, and DDmin test-case minimizer with microsecond kernel telemetry.</h3>
+
+  <p>
+    <a href="https://github.com/Elitsuv/aestra/releases"><img src="https://img.shields.io/badge/version-v0.2.1-2563eb.svg?style=flat-square" alt="Version v0.2.1"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-16a34a.svg?style=flat-square" alt="MIT License"></a>
+    <a href="https://github.com/Elitsuv/aestra/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Elitsuv/aestra/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status"></a>
+    <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.10%2B-3776ab.svg?style=flat-square" alt="Python 3.10+"></a>
+    <a href="https://elitsuv.github.io/aestra/"><img src="https://img.shields.io/badge/docs-live-0891b2.svg?style=flat-square" alt="Live Documentation"></a>
+  </p>
+
+  <p>
+    <a href="#installation">Installation</a> •
+    <a href="#30-second-quickstart">Quickstart</a> •
+    <a href="#feature-matrix">Features</a> •
+    <a href="#python-sdk">Python SDK</a> •
+    <a href="docs/USER_GUIDE.md">User Guide</a>
+  </p>
+
+</div>
 
 ---
 
-## Problem
+## Why Aestra
 
-Local code runners and test harnesses fail competitive programmers and systems engineers in three fundamental ways:
+Local code runners and ad-hoc test scripts break down under competitive programming workloads:
 
-1. **Jitter & Inaccurate Telemetry**: Measuring execution with naive wall-clock timers (`time.time()` or shell `time`) includes operating system scheduling jitter, paging latency, and background system interference. Solutions pass locally only to fail with Time Limit Exceeded (TLE) on online judges.
-2. **Missing Memory Enforcement**: Standard subprocess runners cannot track peak working-set RAM or enforce hard limits. Memory allocation spikes and leaks go completely undetected until a remote platform issues Memory Limit Exceeded (MLE).
-3. **Leaked Processes & Inefficient Debugging**: Subprocess timeouts frequently leave orphan child processes executing in the background, skewing subsequent runs. When differential stress testing does find a failure, the input is typically thousands of lines of noise, forcing tedious manual reduction.
-
----
-
-## Solution
-
-Aestra provides deterministic local judgment by decoupling execution telemetry from host jitter and enforcing hardware-level constraints directly:
-
-- **Microsecond Kernel Telemetry**: Measures actual user and kernel CPU time down to microseconds (`rusage` on POSIX systems, `K32GetProcessMemoryInfo` on Windows), completely isolating benchmarks from OS scheduling anomalies.
-- **Hardware-Enforced Resource Constraints**: Imposes hard limits on CPU duration, peak memory address space (`RLIMIT_AS`), and maximum output volume. Violating allocations trigger immediate termination.
-- **Tree-Scoped Process Isolation**: Executes all targets in isolated sessions, ensuring full tree termination on timeout or failure with zero orphaned zombie processes.
-- **Concurrent Fuzzing & Hierarchical Minimization**: Multi-threaded fuzzing stress-tests targets against an oracle at scale. When a failure is detected, an automated hierarchical delta-debugging (DDmin) engine shrinks the counterexample to its minimal irreducible reproduction.
-- **Universal Dual-Engine Architecture**: Employs a compiled Rust core via PyO3 for zero-overhead POSIX isolation, alongside an immediate zero-compiler fallback that provides native kernel memory telemetry on Windows without requiring a C++ or Rust toolchain.
+| Challenge with Naive Runners | How Aestra Solves It |
+| :--- | :--- |
+| **Scheduling jitter & inaccurate timers** (`time.time()`, shell `time`) skew benchmarks and hide TLEs. | **Microsecond kernel telemetry** measures true user + kernel CPU via `wait4`/`rusage` on POSIX and `K32GetProcessMemoryInfo` on Windows. |
+| **No hard RAM enforcement** lets memory spikes go unnoticed until remote judge MLE. | **Hardware resource ceilings** enforce CPU time, peak RAM (`RLIMIT_AS` / working-set inspection), and output size limits. |
+| **Orphaned child processes & noisy failures** leave zombie processes and 1,000-line failing inputs. | **Tree-scoped isolation** terminates full process trees on timeout, while **DDmin minimization** shrinks counterexamples to minimal inputs. |
 
 ---
 
-## Features
+## Feature Matrix
 
-- **Hardware-enforced CPU and memory limits**: Enforces CPU timeouts and peak RAM quotas with hard OS-level termination.
-- **Microsecond-resolution telemetry**: Reports exact process CPU runtime and peak physical memory consumption.
-- **Concurrent fuzzing + delta-debugging minimizer**: High-throughput multi-threaded randomized stress testing paired with automated line- and token-level input minimization.
-- **Multi-language support with caching**: Native zero-configuration compilation for C++, C, Rust, and Go with SHA-256 binary caching, plus direct execution for Python.
-- **Interactive CLI + Python SDK**: Features both a terminal interface and a scriptable Python SDK for CI/CD and custom judges.
-- **Cross-platform (native + fallback)**: High-performance Rust PyO3 core for POSIX systems and pure kernel API querying on Windows.
+| Capability | Details |
+| :--- | :--- |
+| **Dual-Engine Sandbox** | Rust PyO3 native POSIX core (`setrlimit`, `wait4`) + cross-platform `SubprocessEngine` with Windows kernel memory queries |
+| **Multi-Language Support** | Zero-config compilation with SHA-256 caching for **C++**, **C**, **Rust**, **Go**, direct **Python**, and prebuilt binaries |
+| **Output Checkers** | `token`, `exact`, `ignore_whitespace`, and `float` (`--epsilon`) numerical tolerance + SDK `CallableChecker` |
+| **Batch Test Runner** | Parallel multi-worker evaluation (`--workers`) with deterministic case ordering & auto-discovery of `cases/` / `testcases/` / `tests/` |
+| **Concurrent Fuzzer & Minimizer** | Multi-threaded differential stress testing against an oracle + hierarchical delta-debugging (`--minimize`) |
+| **Automation & Scripting** | Structured `--json` output contract across `run`, `test`, `fuzz`, and `doctor` + `NO_COLOR` / `--no-color` support |
+| **Interactive Terminal UI** | Menu-driven console (`aestra`) with drag-and-drop path cleanup, toolchain doctor, and cache manager |
 
 ---
 
@@ -43,32 +62,32 @@ Aestra provides deterministic local judgment by decoupling execution telemetry f
 
 ### Windows (Native MSI Installer)
 
-Download the latest `Aestra-Setup.msi` from [Releases](https://github.com/Elitsuv/aestra/releases).
+1. Download `Aestra-Setup-0.2.1.msi` (or `Aestra-Setup.msi`) from [GitHub Releases](https://github.com/Elitsuv/aestra/releases).
+2. Double-click to install. The WiX installer registers `aestra` on your user `PATH`, creates Start Menu & Desktop shortcuts, and supports clean upgrades via Windows `MajorUpgrade` and 1-click uninstall in Windows Settings.
 
-Double-click to install. The installer registers `aestra` on your system `PATH`, adds a desktop shortcut, and enables clean 1-click uninstallation from Windows Settings. Upgrades are seamless: installing a newer `.msi` replaces prior versions automatically via Windows MSI `MajorUpgrade`.
+Or install via Windows Package Manager:
 
-Alternatively, install via Windows Package Manager:
 ```powershell
 winget install Aestra.Aestra
 ```
 
-### Manual / Cross-Platform Setup
+### Cross-Platform / From Source
 
-Requirements: Python 3.10+ (and optionally Rust 1.75+ for the POSIX native core).
+**Requirements:** Python 3.10+ (and optionally Rust 1.75+ for building the POSIX `aestra_core` extension).
 
 ```bash
 git clone https://github.com/Elitsuv/aestra.git
 cd aestra
 
-# Install directly in editable mode
+# Editable Python install (works immediately on Windows, Linux, and macOS)
 pip install -e .
 
-# Or build the native Rust extension (POSIX)
+# Optional: compile the native Rust POSIX extension
 pip install maturin
-maturin develop
+maturin develop --release
 ```
 
-Verify the installation:
+Verify your environment and toolchains:
 
 ```bash
 aestra doctor
@@ -76,44 +95,40 @@ aestra doctor
 
 ---
 
-## Quick Start
+## 30-Second Quickstart
 
 ### 1. Execute a Single Solution with Telemetry
 
-Run any source file (`.cpp`, `.py`, `.rs`, `.go`) or compiled binary under strict resource constraints:
-
 ```bash
-aestra run solution.cpp --time-limit 1000 --memory-limit 256
+aestra run examples/quickstart/solution.py --input "10 20 30" --time-limit 1000 --memory-limit 256
 ```
 
-Output:
 ```text
   +-- [Telemetry] ----------------------------------------------+
   |  Status     : OK                                             |
   |  CPU Time   : 14.2ms                                         |
   |  Peak Memory: 3.1MB                                          |
   |  Exit Code  : 0                                              |
+  |  Engine     : fallback (wall-clock timing, approximate)      |
   +-------------------------------------------------------------+
 ```
 
 ### 2. Batch Test Suite Evaluation
 
-Test your solution against testcases with parallel multi-worker execution and automatic directory discovery:
-
 ```bash
-# Auto-discovers ./cases, ./testcases, or ./tests if --cases is omitted:
-aestra test solution.py --workers 4
+# Auto-discovers ./cases, ./testcases, or ./tests when --cases is omitted:
+aestra test examples/quickstart/solution.py --workers 4
 
-# Or specify custom cases directory and comparison mode:
-aestra test solution.py --cases ./cases --workers 4 --mode token
+# Custom directory & floating-point tolerance mode:
+aestra test solution.cpp --cases ./cases --workers 4 --mode float --epsilon 1e-6
 ```
 
-Output:
 ```text
   +-- [Batch Runner] -------------------------------------------+
   |  Binary : solution.py                                      |
-  |  Cases  : 8 testcases from cases/, 4 workers               |
+  |  Cases  : 3 testcases from cases/, 4 workers               |
   |  Limits : 2000ms CPU, 512MB RAM                            |
+  |  Engine : fallback (wall-clock timing, approximate)        |
   +-------------------------------------------------------------+
 
   [ACCEPTED]                01.in              18.4ms    9.8MB
@@ -129,31 +144,21 @@ Output:
   =============================================================
 ```
 
-### 3. Machine Integration (--json Contract)
-
-Aestra emits structured JSON output across all commands for scriptability, external judge harnesses, and desktop frontends:
-
-```bash
-aestra test solution.py --json
-aestra run solution.cpp --json
-aestra doctor --json
-```
-
 ### 3. Concurrent Fuzzing & Automated Minimization
 
-Stress-test a solution against a reference oracle across multiple worker threads and automatically minimize counterexamples:
+Stress-test a solution against a reference oracle and shrink failing inputs with hierarchical delta debugging:
 
 ```bash
 aestra fuzz solution.py --oracle reference.py --iterations 500 --workers 4 --minimize
 ```
 
-When a divergence occurs, Aestra reports the failure and minimizes the input:
 ```text
   +-- [Concurrent Fuzzer] --------------------------------------+
   |  Target     : solution.py                                   |
   |  Oracle     : reference.py                                  |
   |  Iterations : 500                                           |
   |  Workers    : 4                                             |
+  |  Engine     : fallback (wall-clock timing, approximate)     |
   +-------------------------------------------------------------+
 
   [BUG DISCOVERED] at iteration 84!
@@ -166,9 +171,20 @@ When a divergence occurs, Aestra reports the failure and minimizes the input:
 -1
 ```
 
-### 4. Interactive Terminal Shell
+### 4. Machine Integration (`--json` Contract)
 
-Launch the interactive console dashboard by running `aestra` without arguments:
+Every primary command emits a strict, deterministic JSON schema for scripts, editors, and CI integrations:
+
+```bash
+aestra run solution.cpp --json
+aestra test solution.py --json
+aestra fuzz solution.py --json
+aestra doctor --json
+```
+
+### 5. Interactive Terminal Shell
+
+Launch the interactive terminal dashboard by running `aestra` with no arguments:
 
 ```bash
 aestra
@@ -178,7 +194,7 @@ aestra
 
 ## Python SDK
 
-Aestra provides a programmatic API for integrating local judging, fuzzing, and minimization into custom pipelines.
+Embed Aestra's judge, fuzzer, and minimizer directly in Python test harnesses and custom graders:
 
 ```python
 from src import (
@@ -201,7 +217,7 @@ if result.is_success:
     )
 
 # 2. Evaluate batch test cases (directory or in-memory)
-batch = judge.run("solution.py", cases_dir="./cases")
+batch = judge.run("solution.py", cases_dir="./cases", workers=4)
 print(f"Verdict: {batch.overall_verdict} ({batch.passed}/{batch.total} passed)")
 
 
@@ -218,7 +234,7 @@ fuzzer = Fuzzer(
 )
 report = fuzzer.run(iterations=200, workers=4)
 
-if report.found_bug:
+if report.found_bug and report.failing_input:
     print(f"Divergence found on input: {report.failing_input}")
 
     # 4. Minimize failing input using delta debugging
@@ -229,6 +245,9 @@ if report.found_bug:
 
 ---
 
-## License
+## Documentation & Community
 
-Distributed under the [MIT License](LICENSE).
+- **[User Guide](docs/USER_GUIDE.md)** — Complete walkthrough for competitive programming contests, test setup, modes, and fuzzing
+- **[Live Documentation Site](https://elitsuv.github.io/aestra/)** — Architecture deep-dive, API reference, and changelog
+- **[Contributing Guidelines](contributing.md)** — Local dev setup, Python/Rust lint & type standards, and PR checklist
+- **[License](LICENSE)** — Distributed under the MIT License

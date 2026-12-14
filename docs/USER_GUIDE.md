@@ -123,7 +123,7 @@ aestra run solution.cpp
 
 ---
 
-### Method B: Interactive Terminal (Zero Typing / Drag-and-Drop)
+### Method E: Interactive Terminal (Zero Typing / Drag-and-Drop)
 
 1. Open your terminal and simply type:
    ```bash
