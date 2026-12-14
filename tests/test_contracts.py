@@ -8,6 +8,7 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from src import (
     CheckerMode,
@@ -19,6 +20,7 @@ from src import (
     Minimizer,
     TestCase,
 )
+from src.cli import _safe_console_text, doctor_command, uninstall_command
 from src.cli import main as cli_main
 from src.config import ExecutionLimits
 from src.engine import BaseEngine
@@ -395,6 +397,24 @@ class ContractAndMultiWorkerTests(unittest.TestCase):
                 "1 2 3\n4 5 6\n"
             )
             self.assertTrue(len(minimized) > 0)
+
+    def test_cp1252_console_encoding_safety(self) -> None:
+        raw_stream = io.BytesIO()
+        cp1252_out = io.TextIOWrapper(raw_stream, encoding="cp1252")
+        with (
+            redirect_stdout(cp1252_out),
+            patch("builtins.input", return_value="n"),
+            patch("src.cli.check_for_updates", return_value="v9.9.9"),
+        ):
+            self.assertEqual(uninstall_command(), 0)
+            self.assertEqual(doctor_command(), 0)
+            print(_safe_console_text("Aestra • ★ ╭─╮"))
+            cp1252_out.flush()
+
+        rendered = raw_stream.getvalue().decode("cp1252")
+        self.assertIn("Aestra Uninstaller Wizard", rendered)
+        self.assertIn("Update Alert", rendered)
+        self.assertIn("v9.9.9", rendered)
 
 
 if __name__ == "__main__":

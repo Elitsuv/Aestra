@@ -187,6 +187,35 @@ if os.environ.get("NO_COLOR") is not None:
     Color.disable()
 
 
+_ASCII_CONSOLE_TRANSLATION = str.maketrans(
+    {
+        "╭": "+",
+        "╮": "+",
+        "╰": "+",
+        "╯": "+",
+        "─": "-",
+        "│": "|",
+        "•": "*",
+        "★": "*",
+        "✦": "*",
+        "❯": ">",
+    }
+)
+
+
+def _safe_console_text(text: str) -> str:
+    """Renders text safely on non-UTF8 consoles (e.g., Windows cp1252) without encoding crashes."""
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    try:
+        text.encode(encoding)
+        return text
+    except (UnicodeEncodeError, LookupError):
+        translated = text.translate(_ASCII_CONSOLE_TRANSLATION)
+        return translated.encode(encoding, errors="replace").decode(
+            encoding, errors="replace"
+        )
+
+
 def _clean_path_input(raw: str | Path) -> Path:
     if isinstance(raw, Path):
         return raw
@@ -633,7 +662,9 @@ def doctor_command(args: argparse.Namespace | None = None) -> int:
 
     if update_tag:
         print(
-            f"  |  Update Alert  : {Color.YELLOW}★ New version available: v{VERSION} -> {update_tag}{Color.RESET}"
+            _safe_console_text(
+                f"  |  Update Alert  : {Color.YELLOW}★ New version available: v{VERSION} -> {update_tag}{Color.RESET}"
+            )
         )
 
     print(
@@ -664,13 +695,15 @@ def uninstall_command(_args: argparse.Namespace | None = None) -> int:
             install_dir = fallback_dir
 
     print(
-        f"\n  {Color.YELLOW}╭─ Aestra Uninstaller Wizard ───────────────────────────────────╮{Color.RESET}\n"
-        f"  {Color.YELLOW}│{Color.RESET}  Cleanly removes Aestra binaries, PATH entries, and shortcuts {Color.YELLOW}│{Color.RESET}\n"
-        f"  {Color.YELLOW}╰───────────────────────────────────────────────────────────────╯{Color.RESET}\n"
-        f"  {Color.GRAY}Installation Footprint:{Color.RESET}\n"
-        f"    • Program Location : {install_dir}\n"
-        f"    • Local User Cache : {Path.home() / '.aestra'}\n"
-        f"    • Environment      : User PATH & Desktop/Start Menu Shortcuts\n"
+        _safe_console_text(
+            f"\n  {Color.YELLOW}╭─ Aestra Uninstaller Wizard ───────────────────────────────────╮{Color.RESET}\n"
+            f"  {Color.YELLOW}│{Color.RESET}  Cleanly removes Aestra binaries, PATH entries, and shortcuts {Color.YELLOW}│{Color.RESET}\n"
+            f"  {Color.YELLOW}╰───────────────────────────────────────────────────────────────╯{Color.RESET}\n"
+            f"  {Color.GRAY}Installation Footprint:{Color.RESET}\n"
+            f"    • Program Location : {install_dir}\n"
+            f"    • Local User Cache : {Path.home() / '.aestra'}\n"
+            f"    • Environment      : User PATH & Desktop/Start Menu Shortcuts\n"
+        )
     )
 
     try:
@@ -732,15 +765,17 @@ def uninstall_command(_args: argparse.Namespace | None = None) -> int:
 
 def interactive_shell() -> int:
     """Launches an interactive console window for Aestra."""
-    print(SHELL_HEADER)
+    print(_safe_console_text(SHELL_HEADER))
     update_tag = check_for_updates()
     if update_tag:
         print(
-            f"  {Color.YELLOW}╭───────────────────────────────────────────────────────────────╮\n"
-            f"  │  {Color.BOLD}★ UPDATE AVAILABLE:{Color.RESET} {Color.YELLOW}v{VERSION} -> {update_tag:<32}{Color.YELLOW}│\n"
-            f"  │  Run 'winget upgrade Aestra' or download from:              │\n"
-            f"  │  https://github.com/Elitsuv/aestra/releases                │\n"
-            f"  ╰───────────────────────────────────────────────────────────────╯{Color.RESET}\n"
+            _safe_console_text(
+                f"  {Color.YELLOW}╭───────────────────────────────────────────────────────────────╮\n"
+                f"  │  {Color.BOLD}★ UPDATE AVAILABLE:{Color.RESET} {Color.YELLOW}v{VERSION} -> {update_tag:<32}{Color.YELLOW}│\n"
+                f"  │  Run 'winget upgrade Aestra' or download from:              │\n"
+                f"  │  https://github.com/Elitsuv/aestra/releases                │\n"
+                f"  ╰───────────────────────────────────────────────────────────────╯{Color.RESET}\n"
+            )
         )
     engine = get_engine()
     engine_name = (
@@ -750,13 +785,15 @@ def interactive_shell() -> int:
     )
     host_info = f"{platform.system()} {platform.machine()} ({platform.python_implementation()} {platform.python_version()})"
     print(
-        f"  {Color.CYAN}╭─ System Environment ──────────────────────────────────────────╮{Color.RESET}\n"
-        f"  {Color.CYAN}│{Color.RESET}  Active Sandbox : {Color.GREEN}{engine_name:<46}{Color.RESET}{Color.CYAN}│{Color.RESET}\n"
-        f"  {Color.CYAN}│{Color.RESET}  Host Platform  : {host_info:<46}{Color.CYAN}│{Color.RESET}\n"
-        f"  {Color.CYAN}╰───────────────────────────────────────────────────────────────╯{Color.RESET}\n"
+        _safe_console_text(
+            f"  {Color.CYAN}╭─ System Environment ──────────────────────────────────────────╮{Color.RESET}\n"
+            f"  {Color.CYAN}│{Color.RESET}  Active Sandbox : {Color.GREEN}{engine_name:<46}{Color.RESET}{Color.CYAN}│{Color.RESET}\n"
+            f"  {Color.CYAN}│{Color.RESET}  Host Platform  : {host_info:<46}{Color.CYAN}│{Color.RESET}\n"
+            f"  {Color.CYAN}╰───────────────────────────────────────────────────────────────╯{Color.RESET}\n"
+        )
     )
 
-    menu = (
+    menu = _safe_console_text(
         f"  {Color.CYAN}╭─ Quick Actions ───────────────────────────────────────────────╮{Color.RESET}\n"
         f"  {Color.CYAN}│{Color.RESET}  {Color.CYAN}[1]{Color.RESET} {Color.BOLD}Run Solution{Color.RESET}     Benchmark source or binary (.cpp, .py)    {Color.CYAN}│{Color.RESET}\n"
         f"  {Color.CYAN}│{Color.RESET}  {Color.CYAN}[2]{Color.RESET} {Color.BOLD}Batch Test{Color.RESET}       Test solution against cases/ directory    {Color.CYAN}│{Color.RESET}\n"
@@ -1148,7 +1185,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "interactive":
         return interactive_shell()
     else:
-        print(BANNER)
+        print(_safe_console_text(BANNER))
         parser.print_help()
         return 0
 
