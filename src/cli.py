@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import argparse
+import importlib.metadata
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -20,7 +22,29 @@ from src.path_diagnostics import collect_path_diagnosis
 from src.runner import BatchRunner
 from src.sdk import Fuzzer, Minimizer
 
-VERSION = "0.2.1"
+
+def _load_version() -> str:
+    """Loads package version from pyproject.toml or installed package metadata."""
+    pyproject = Path(__file__).resolve().parent.parent / "pyproject.toml"
+    if pyproject.is_file():
+        try:
+            text = pyproject.read_text(encoding="utf-8")
+            match = re.search(
+                r'^\[project\]\s*(?:.*\n)*?version\s*=\s*"([^"]+)"',
+                text,
+                flags=re.MULTILINE,
+            )
+            if match:
+                return match.group(1).strip()
+        except OSError:
+            pass
+    try:
+        return importlib.metadata.version("aestra")
+    except importlib.metadata.PackageNotFoundError:
+        return "0.2.1"
+
+
+VERSION = _load_version()
 
 
 def _discover_default_cases_dir(source_path: Path) -> Path | None:
