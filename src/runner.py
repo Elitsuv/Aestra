@@ -23,35 +23,38 @@ class TestCase:
     expected_output: str | None = None
     _cached_input: str | None = field(default=None, init=False, repr=False)
     _cached_expected: str | None = field(default=None, init=False, repr=False)
-    _cached_input_mtime: int | None = field(default=None, init=False, repr=False)
-    _cached_expected_mtime: int | None = field(default=None, init=False, repr=False)
+    _cached_input_sig: tuple[int, int] | None = field(
+        default=None, init=False, repr=False
+    )
+    _cached_expected_sig: tuple[int, int] | None = field(
+        default=None, init=False, repr=False
+    )
+
+    def _read_cached_path(self, path: Path, cache_attr: str, sig_attr: str) -> str:
+        """Reads a testcase file with bounded in-memory caching keyed on (mtime_ns, size)."""
+        try:
+            st = path.stat()
+            sig = (st.st_mtime_ns, st.st_size)
+            cached = getattr(self, cache_attr)
+            if cached is not None and getattr(self, sig_attr) == sig:
+                return str(cached)
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                content = f.read()
+            if st.st_size <= MAX_CASE_CACHE_BYTES:
+                object.__setattr__(self, cache_attr, content)
+                object.__setattr__(self, sig_attr, sig)
+            return content
+        except OSError:
+            return ""
 
     def get_input(self) -> str:
         """Retrieves input data from memory or reads from file."""
         if self.input_data is not None:
             return self.input_data
         if self.input_path is not None and self.input_path.is_file():
-            try:
-                st = self.input_path.stat()
-                if (
-                    self._cached_input is not None
-                    and self._cached_input_mtime == st.st_mtime_ns
-                ):
-                    return self._cached_input
-                if st.st_size <= MAX_CASE_CACHE_BYTES:
-                    with open(
-                        self.input_path, "r", encoding="utf-8", errors="replace"
-                    ) as f:
-                        content = f.read()
-                    object.__setattr__(self, "_cached_input", content)
-                    object.__setattr__(self, "_cached_input_mtime", st.st_mtime_ns)
-                    return content
-                with open(
-                    self.input_path, "r", encoding="utf-8", errors="replace"
-                ) as f:
-                    return f.read()
-            except OSError:
-                return ""
+            return self._read_cached_path(
+                self.input_path, "_cached_input", "_cached_input_sig"
+            )
         return ""
 
     def get_expected_output(self) -> str:
@@ -62,30 +65,9 @@ class TestCase:
             self.expected_output_path is not None
             and self.expected_output_path.is_file()
         ):
-            try:
-                st = self.expected_output_path.stat()
-                if (
-                    self._cached_expected is not None
-                    and self._cached_expected_mtime == st.st_mtime_ns
-                ):
-                    return self._cached_expected
-                if st.st_size <= MAX_CASE_CACHE_BYTES:
-                    with open(
-                        self.expected_output_path,
-                        "r",
-                        encoding="utf-8",
-                        errors="replace",
-                    ) as f:
-                        content = f.read()
-                    object.__setattr__(self, "_cached_expected", content)
-                    object.__setattr__(self, "_cached_expected_mtime", st.st_mtime_ns)
-                    return content
-                with open(
-                    self.expected_output_path, "r", encoding="utf-8", errors="replace"
-                ) as f:
-                    return f.read()
-            except OSError:
-                return ""
+            return self._read_cached_path(
+                self.expected_output_path, "_cached_expected", "_cached_expected_sig"
+            )
         return ""
 
 
