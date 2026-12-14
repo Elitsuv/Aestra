@@ -104,18 +104,129 @@ class CLITests(unittest.TestCase):
         self.assertEqual(exit_code, 1)
 
     def test_cli_validation_empty_file(self) -> None:
+        import io
+        from contextlib import redirect_stderr
+
         with tempfile.TemporaryDirectory() as tmpdir:
             empty_file = Path(tmpdir) / "empty.py"
-            empty_file.write_text("")
-            exit_code = cli_main(["run", str(empty_file)])
-            self.assertEqual(exit_code, 1)
+            empty_file.write_text("", encoding="utf-8")
+            for cmd in ("run", "test", "fuzz"):
+                err_buf = io.StringIO()
+                with redirect_stderr(err_buf):
+                    exit_code = cli_main([cmd, str(empty_file)])
+                self.assertEqual(exit_code, 1)
+                self.assertIn("empty.py", err_buf.getvalue())
+                self.assertIn("Add your solution code", err_buf.getvalue())
+                self.assertNotIn("Traceback", err_buf.getvalue())
 
     def test_cli_validation_whitespace_only_file(self) -> None:
+        import io
+        from contextlib import redirect_stderr
+
         with tempfile.TemporaryDirectory() as tmpdir:
             ws_file = Path(tmpdir) / "whitespace.py"
-            ws_file.write_text("   \n\n  \t  \n")
-            exit_code = cli_main(["run", str(ws_file)])
+            ws_file.write_text("   \n\n  \t  \n", encoding="utf-8")
+            err_buf = io.StringIO()
+            with redirect_stderr(err_buf):
+                exit_code = cli_main(["run", str(ws_file)])
             self.assertEqual(exit_code, 1)
+            self.assertIn("whitespace.py", err_buf.getvalue())
+            self.assertIn("whitespace", err_buf.getvalue())
+
+            # Also verify large (>64KB) whitespace-only and .cxx extension
+            large_cxx = Path(tmpdir) / "large_ws.cxx"
+            large_cxx.write_bytes(b" \t\r\n" * 20000)
+            err_buf2 = io.StringIO()
+            with redirect_stderr(err_buf2):
+                exit_code2 = cli_main(["test", str(large_cxx)])
+            self.assertEqual(exit_code2, 1)
+            self.assertIn("large_ws.cxx", err_buf2.getvalue())
+
+    def test_cli_validation_utf8_bom_only_file(self) -> None:
+        import io
+        from contextlib import redirect_stderr
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bom_only = Path(tmpdir) / "bom_only.cpp"
+            bom_only.write_bytes(b"\xef\xbb\xbf")
+            err_buf = io.StringIO()
+            with redirect_stderr(err_buf):
+                exit_code = cli_main(["test", str(bom_only)])
+            self.assertEqual(exit_code, 1)
+            self.assertIn("bom_only.cpp", err_buf.getvalue())
+            self.assertIn("BOM", err_buf.getvalue())
+
+            bom_ws = Path(tmpdir) / "bom_ws.py"
+            bom_ws.write_bytes(b"\xef\xbb\xbf  \t\r\n ")
+            err_buf2 = io.StringIO()
+            with redirect_stderr(err_buf2):
+                exit_code2 = cli_main(["fuzz", str(bom_ws)])
+            self.assertEqual(exit_code2, 1)
+            self.assertIn("bom_ws.py", err_buf2.getvalue())
+            self.assertIn("whitespace", err_buf2.getvalue())
+
+    def test_cli_validation_normal_directory_and_unreadable(self) -> None:
+        from unittest.mock import patch
+
+        from src.cli import _validate_source_file
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            folder = Path(tmpdir)
+            normal = folder / "valid.py"
+            normal.write_text("print(42)\n", encoding="utf-8")
+            self.assertIsNone(_validate_source_file(normal))
+
+            dir_err = _validate_source_file(folder)
+            self.assertIsNotNone(dir_err)
+            self.assertIn("directory", dir_err or "")
+
+            with patch("builtins.open", side_effect=PermissionError("denied")):
+                read_err = _validate_source_file(normal)
+            self.assertIsNotNone(read_err)
+            self.assertIn("Cannot read", read_err or "")
+
+    def test_cli_validation_json_error_and_no_color(self) -> None:
+        import io
+        import json
+        from contextlib import redirect_stderr, redirect_stdout
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bom_file = Path(tmpdir) / "empty_bom.py"
+            bom_file.write_bytes(b"\xef\xbb\xbf\n")
+
+            # Structured --json errors for run, test, and fuzz
+            for cmd, expected_key, expected_val in (
+                ("run", "status", "ERROR"),
+                ("test", "overall_verdict", "ERROR"),
+                ("fuzz", "found_bug", False),
+            ):
+                out_buf = io.StringIO()
+                with redirect_stdout(out_buf):
+                    code = cli_main([cmd, str(bom_file), "--json"])
+                self.assertEqual(code, 1)
+                payload = json.loads(out_buf.getvalue())
+                self.assertEqual(payload[expected_key], expected_val)
+                self.assertIn("empty_bom.py", payload["error_message"])
+
+            # Respects NO_COLOR in error message
+            err_buf = io.StringIO()
+            with redirect_stderr(err_buf):
+                code = cli_main(["run", str(bom_file), "--no-color"])
+            self.assertEqual(code, 1)
+            self.assertNotIn("\033[", err_buf.getvalue())
+            self.assertIn("empty_bom.py", err_buf.getvalue())
+
+            # Interactive shell handles empty/BOM file cleanly without crash
+            with patch(
+                "builtins.input",
+                side_effect=["1", str(bom_file), "0"],
+            ):
+                shell_out = io.StringIO()
+                with redirect_stdout(shell_out):
+                    shell_code = cli_main(["interactive", "--no-color"])
+                self.assertEqual(shell_code, 0)
+                self.assertIn("empty_bom.py", shell_out.getvalue())
 
     def test_cli_uninstall_cancel(self) -> None:
         from unittest.mock import patch
