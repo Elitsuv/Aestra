@@ -1,0 +1,14 @@
+{
+  "type": "object",
+  "strict_keys": true,
+  "properties": {
+    "found_bug": {"type": "bool"},
+    "iterations_run": {"type": "int", "min": 0},
+    "failing_input": {"type": "str_or_null"},
+    "minimized_input": {"type": "str_or_null"},
+    "oracle_output": {"type": "str_or_null"},
+    "error_message": {"type": "str_or_null"},
+    "engine": {"type": "str"},
+    "engine_precision": {"type": "str"}
+  }
+}

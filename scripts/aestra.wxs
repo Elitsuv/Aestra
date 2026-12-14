@@ -1,6 +1,6 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <?ifndef ProductVersion?>
-  <?define ProductVersion = "1.1.2" ?>
+  <?define ProductVersion = "0.2.1" ?>
   <?endif?>
   <Package Name="Aestra"
            Manufacturer="Suvro Bhowmick"
@@ -48,12 +48,14 @@
         <Directory Id="SrcFolder" Name="src">
           <Component Id="SrcInit" Guid="F3A4B5C6-4567-8901-2ABC-DEF012345683">
             <File Id="InitPy" Source="src\__init__.py" KeyPath="yes" />
+            <File Id="MainPy" Source="src\__main__.py" />
             <File Id="CheckerPy" Source="src\checker.py" />
             <File Id="CliPy" Source="src\cli.py" />
             <File Id="CompilerPy" Source="src\compiler.py" />
             <File Id="ConfigPy" Source="src\config.py" />
             <File Id="EnginePy" Source="src\engine.py" />
             <File Id="ModelsPy" Source="src\models.py" />
+            <File Id="PathDiagPy" Source="src\path_diagnostics.py" />
             <File Id="RunnerPy" Source="src\runner.py" />
             <File Id="SdkPy" Source="src\sdk.py" />
           </Component>
