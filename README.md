@@ -78,12 +78,29 @@ aestra doctor
 
 ## Quick Start
 
-### 1. Execute a Single Solution with Telemetry
+### 1. Create a Solution & Cases Directly in the Terminal
 
-Run any source file (`.cpp`, `.py`, `.rs`, `.go`) or compiled binary under strict resource constraints:
+Set your default language once (`cpp`, `py`, `c`, `rs`, or `go`) and create a solution plus sample cases right from the terminal—no manual file setup required:
+
+```bash
+# Set your preferred coding language
+aestra lang cpp
+
+# Interactive wizard: choose language, paste/write code, add cases/01.in & 01.out
+aestra new
+
+# Or create and immediately test a Python solution inline from CLI
+aestra new --lang py --code "import sys; print(sum(map(int, sys.stdin.read().split())))" --sample-in "10 20" --sample-out "30" --test
+```
+
+### 2. Execute a Single Solution with Telemetry
+
+Run any source file (`.cpp`, `.py`, `.c`, `.rs`, `.go`) or compiled binary under strict resource constraints. If you omit the file path, Aestra auto-detects `solution.*` / `main.*` in your current directory:
 
 ```bash
 aestra run solution.cpp --time-limit 1000 --memory-limit 256
+# Or omit the path when a single solution file is in the current directory:
+aestra run --input "10 20"
 ```
 
 Output:
@@ -96,16 +113,16 @@ Output:
   +-------------------------------------------------------------+
 ```
 
-### 2. Batch Test Suite Evaluation
+### 3. Batch Test Suite Evaluation
 
-Test your solution against testcases with parallel multi-worker execution and automatic directory discovery:
+Test your solution against testcases with parallel multi-worker execution and automatic file & `cases/` directory discovery:
 
 ```bash
-# Auto-discovers ./cases, ./testcases, or ./tests if --cases is omitted:
-aestra test solution.py --workers 4
+# Auto-discovers solution file AND ./cases, ./testcases, or ./tests:
+aestra test --workers 4
 
-# Or specify custom cases directory and comparison mode:
-aestra test solution.py --cases ./cases --workers 4 --mode token
+# Or specify files, custom directory, and comparison mode explicitly:
+aestra test solution.py --cases ./cases --workers 4 --mode float --epsilon 1e-6
 ```
 
 Output:
@@ -129,17 +146,19 @@ Output:
   =============================================================
 ```
 
-### 3. Machine Integration (--json Contract)
+### 4. Machine Integration (`--json` Contract)
 
-Aestra emits structured JSON output across all commands for scriptability, external judge harnesses, and desktop frontends:
+Aestra emits structured JSON output across commands for scriptability, external judge harnesses, and desktop frontends:
 
 ```bash
 aestra test solution.py --json
 aestra run solution.cpp --json
+aestra fuzz solution.py --json
 aestra doctor --json
+aestra new --lang py --template --json
 ```
 
-### 3. Concurrent Fuzzing & Automated Minimization
+### 5. Concurrent Fuzzing & Automated Minimization
 
 Stress-test a solution against a reference oracle across multiple worker threads and automatically minimize counterexamples:
 
@@ -166,13 +185,16 @@ When a divergence occurs, Aestra reports the failure and minimizes the input:
 -1
 ```
 
-### 4. Interactive Terminal Shell
+### 6. Interactive Terminal Shell
 
-Launch the interactive console dashboard by running `aestra` without arguments:
+Launch the interactive console dashboard by running `aestra` without arguments. You can set your default language (`[8]`), paste code and sample cases right in the terminal (`[7]`), or leave file prompts blank to auto-detect files in your current folder:
 
 ```bash
 aestra
 ```
+
+> [!TIP]
+> If `aestra` is not recognized in your terminal after installing, run `python -m src.cli doctor` to check your `PATH` setup. See the [User Guide](docs/USER_GUIDE.md) for a full walkthrough.
 
 ---
 
