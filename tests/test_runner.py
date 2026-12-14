@@ -183,14 +183,31 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(case.get_expected_output(), "initial output")
 
             # Updating file on disk modifies mtime and invalidates cache
-            import time
+            import os
 
-            time.sleep(0.01)  # Ensure mtime_ns advances
+            prev_in_st = in_file.stat()
+            prev_out_st = out_file.stat()
             in_file.write_text("updated input", encoding="utf-8")
             out_file.write_text("updated output", encoding="utf-8")
+            os.utime(
+                in_file,
+                ns=(prev_in_st.st_atime_ns, prev_in_st.st_mtime_ns + 1_000_000_000),
+            )
+            os.utime(
+                out_file,
+                ns=(prev_out_st.st_atime_ns, prev_out_st.st_mtime_ns + 1_000_000_000),
+            )
 
             self.assertEqual(case.get_input(), "updated input")
             self.assertEqual(case.get_expected_output(), "updated output")
+
+            # Even if mtime_ns is unchanged (e.g. coarse NTFS tick), size change invalidates cache
+            import os as _os
+
+            pinned_in = in_file.stat()
+            in_file.write_text("longer updated input value", encoding="utf-8")
+            _os.utime(in_file, ns=(pinned_in.st_atime_ns, pinned_in.st_mtime_ns))
+            self.assertEqual(case.get_input(), "longer updated input value")
 
     def test_judge_parallel_workers(self) -> None:
         mock_engine = MockEngine()

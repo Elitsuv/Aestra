@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "strict_keys": true,
+  "properties": {
+    "status": {"type": "str"},
+    "is_success": {"type": "bool"},
+    "cpu_time_ms": {"type": "number", "min": 0},
+    "peak_memory_mb": {"type": "number", "min": 0},
+    "exit_code": {"type": "int"},
+    "stdout": {"type": "str"},
+    "stderr": {"type": "str"},
+    "error_message": {"type": "str_or_null"},
+    "engine": {"type": "str"},
+    "engine_precision": {"type": "str"}
+  }
+}

@@ -8,6 +8,7 @@ from tests.test_checker import CheckerTests
 from tests.test_cli import CLITests
 from tests.test_compiler import CompilerTests
 from tests.test_config import ConfigTests
+from tests.test_contracts import ContractAndMultiWorkerTests
 from tests.test_engine import EngineTests
 from tests.test_fuzzer import FuzzerTests
 from tests.test_minimizer import MinimizerTests
@@ -23,6 +24,7 @@ TEST_CLASSES: list[type[unittest.TestCase]] = [
     CompilerTests,
     ConfigTests,
     CLITests,
+    ContractAndMultiWorkerTests,
     PathDiagnosticsTests,
 ]
 

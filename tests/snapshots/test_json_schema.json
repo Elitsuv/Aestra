@@ -1,0 +1,29 @@
+{
+  "type": "object",
+  "strict_keys": true,
+  "properties": {
+    "overall_verdict": {"type": "str"},
+    "passed": {"type": "int", "min": 0},
+    "total": {"type": "int", "min": 0},
+    "total_cpu_time_ms": {"type": "number", "min": 0},
+    "max_peak_memory_mb": {"type": "number", "min": 0},
+    "is_all_passed": {"type": "bool"},
+    "engine": {"type": "str"},
+    "engine_precision": {"type": "str"},
+    "results": {
+      "type": "list",
+      "items": {
+        "type": "object",
+        "strict_keys": true,
+        "properties": {
+          "case_name": {"type": "str"},
+          "verdict": {"type": "str"},
+          "cpu_time_ms": {"type": "number", "min": 0},
+          "peak_memory_mb": {"type": "number", "min": 0},
+          "diff": {"type": "str_or_null"},
+          "is_accepted": {"type": "bool"}
+        }
+      }
+    }
+  }
+}

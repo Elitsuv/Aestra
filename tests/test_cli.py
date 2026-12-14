@@ -289,7 +289,9 @@ class CLITests(unittest.TestCase):
             (cases_dir / "01.out").write_text("30\n")
 
             discovered = _discover_default_cases_dir(sol)
-            self.assertEqual(discovered, cases_dir)
+            self.assertIsNotNone(discovered)
+            assert discovered is not None
+            self.assertEqual(discovered.resolve(), cases_dir.resolve())
 
             # Invoking `aestra test` without `--cases` uses auto-discovery
             exit_code = cli_main(["test", str(sol)])
