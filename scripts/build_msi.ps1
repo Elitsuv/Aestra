@@ -1,13 +1,22 @@
 [CmdletBinding()]
 param(
     [string]$OutDir = "dist",
-    [string]$Version = "0.2.1"
+    [string]$Version = ""
 )
 
 $ErrorActionPreference = "Stop"
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent $scriptDir
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    $pyprojectPath = Join-Path $repoRoot "pyproject.toml"
+    $pyprojectContent = Get-Content -Path $pyprojectPath -Raw
+    if ($pyprojectContent -match '(?m)^version\s*=\s*"([^"]+)"') {
+        $Version = $Matches[1]
+    } else {
+        throw "Could not determine package version from pyproject.toml"
+    }
+}
 $cleanVersion = $Version.TrimStart('v')
 
 Write-Host "`n  [+] Aestra MSI Installer Build System" -ForegroundColor Cyan
@@ -67,7 +76,7 @@ $wxsPath = Join-Path $scriptDir "aestra.wxs"
 Write-Host "  [*] Compiling MSI package: $msiVersioned..." -ForegroundColor Cyan
 Push-Location $repoRoot
 try {
-    & wix build -b $repoRoot $wxsPath -o $msiVersioned
+    & wix build -b $repoRoot -d "ProductVersion=$cleanVersion" $wxsPath -o $msiVersioned
     if ($LASTEXITCODE -ne 0) {
         Write-Host "  [!] wix build exited with code $LASTEXITCODE" -ForegroundColor Red
     }

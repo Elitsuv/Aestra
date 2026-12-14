@@ -30,13 +30,19 @@ jobs:
             Add-Content -Path $env:GITHUB_PATH -Value $dotnetTools
           }
 
+      - name: Verify Version Sync
+        run: |
+          $tag = "${{ github.ref_name || inputs.tag_name }}"
+          python scripts/check_version_sync.py --verify-tag "$tag"
+
       - name: Compile MSI Installer
         run: |
           $dotnetTools = Join-Path $env:USERPROFILE ".dotnet\tools"
           if (Test-Path $dotnetTools) {
             $env:PATH = "$dotnetTools;$env:PATH"
           }
-          pwsh -File scripts/build_msi.ps1 -OutDir dist -Version 0.2.1
+          $tag = "${{ github.ref_name || inputs.tag_name }}"
+          pwsh -File scripts/build_msi.ps1 -OutDir dist -Version "$tag"
 
       - name: Upload MSI Artifact
         uses: actions/upload-artifact@v4
