@@ -198,46 +198,116 @@ def _clean_path_input(raw: str | Path) -> Path:
 
 
 def _validate_source_file(path: Path) -> str | None:
+    """Validates that a target path exists, is a regular file, and contains non-empty source code."""
     if not path.exists():
         return f"Target '{path}' not found."
     if not path.is_file():
         return f"Target '{path}' is a directory, not a file."
     try:
-        if path.stat().st_size == 0:
+        file_size = path.stat().st_size
+        if file_size == 0:
             return (
-                f"Target file '{path.name}' is empty (0 bytes). "
-                f"Please add your solution code to the file before executing."
+                f"{path.name} is empty (0 bytes). Add your solution code and run again."
             )
-        if (
-            path.suffix.lower() in (".py", ".cpp", ".c", ".cc", ".rs", ".go")
-            and path.stat().st_size < 50_000
-        ):
-            content = path.read_text(encoding="utf-8", errors="ignore").strip()
-            if not content:
+
+        source_exts = (
+            CompilerManager.SOURCE_EXTENSIONS | CompilerManager.PYTHON_EXTENSIONS
+        )
+        if path.suffix.lower() in source_exts:
+            saw_bom = False
+            saw_non_ws = False
+            with open(path, "rb") as f:
+                first_chunk = True
+                while chunk := f.read(65536):
+                    if first_chunk:
+                        first_chunk = False
+                        if chunk.startswith(b"\xef\xbb\xbf"):
+                            saw_bom = True
+                            chunk = chunk[3:]
+                    if chunk.strip(b" \t\r\n\v\f"):
+                        saw_non_ws = True
+                        break
+
+            if not saw_non_ws:
+                if saw_bom and file_size == 3:
+                    return (
+                        f"{path.name} contains only a UTF-8 BOM. "
+                        "Add your solution code and run again."
+                    )
                 return (
-                    f"Target file '{path.name}' contains only whitespace. "
-                    f"Please add your solution code to the file before executing."
+                    f"{path.name} contains only whitespace. "
+                    "Add your solution code and run again."
                 )
     except OSError as err:
         return f"Cannot read '{path}': {err}"
     return None
 
 
+def _emit_cli_error(command: str, message: str, args: argparse.Namespace) -> int:
+    """Emits a pre-execution error respecting --json contracts and NO_COLOR."""
+    if getattr(args, "json", False):
+        engine = get_engine()
+        payload: dict[str, object]
+        if command == "run":
+            payload = {
+                "status": "ERROR",
+                "is_success": False,
+                "cpu_time_ms": 0.0,
+                "peak_memory_mb": 0.0,
+                "exit_code": 1,
+                "stdout": "",
+                "stderr": message,
+                "error_message": message,
+                "engine": engine.engine_name,
+                "engine_precision": engine.precision_disclosure,
+            }
+        elif command == "test":
+            payload = {
+                "overall_verdict": "ERROR",
+                "passed": 0,
+                "total": 0,
+                "total_cpu_time_ms": 0.0,
+                "max_peak_memory_mb": 0.0,
+                "is_all_passed": False,
+                "error_message": message,
+                "engine": engine.engine_name,
+                "engine_precision": engine.precision_disclosure,
+                "results": [],
+            }
+        else:
+            payload = {
+                "found_bug": False,
+                "iterations_run": 0,
+                "failing_input": None,
+                "minimized_input": None,
+                "oracle_output": None,
+                "error_message": message,
+                "engine": engine.engine_name,
+                "engine_precision": engine.precision_disclosure,
+            }
+        print(json.dumps(payload, indent=2))
+        return 1
+
+    print(f"{Color.RED}error:{Color.RESET} {message}", file=sys.stderr)
+    return 1
+
+
 def run_command(args: argparse.Namespace) -> int:
     raw_path = _clean_path_input(args.binary)
     validation_err = _validate_source_file(raw_path)
     if validation_err:
-        print(f"Error: {validation_err}", file=sys.stderr)
-        return 1
+        return _emit_cli_error("run", validation_err, args)
 
     try:
         comp_res = CompilerManager.prepare(raw_path)
         source_path = comp_res.executable_path
-        if not comp_res.cached:
+        if not comp_res.cached and not getattr(args, "json", False):
             print(
                 f"  {Color.CYAN}[Compiled]{Color.RESET} {raw_path.name} -> {source_path.name}"
             )
     except CompilationError as e:
+        if getattr(args, "json", False):
+            return _emit_cli_error("run", e.message, args)
         print(
             f"\n  {Color.RED}[COMPILATION_ERROR]{Color.RESET}\n{e.message}",
             file=sys.stderr,
@@ -304,17 +374,18 @@ def test_command(args: argparse.Namespace) -> int:
     raw_path = _clean_path_input(args.binary)
     validation_err = _validate_source_file(raw_path)
     if validation_err:
-        print(f"Error: {validation_err}", file=sys.stderr)
-        return 1
+        return _emit_cli_error("test", validation_err, args)
 
     try:
         comp_res = CompilerManager.prepare(raw_path)
         source_path = comp_res.executable_path
-        if not comp_res.cached:
+        if not comp_res.cached and not getattr(args, "json", False):
             print(
                 f"  {Color.CYAN}[Compiled]{Color.RESET} {raw_path.name} -> {source_path.name}"
             )
     except CompilationError as e:
+        if getattr(args, "json", False):
+            return _emit_cli_error("test", e.message, args)
         print(
             f"\n  {Color.RED}[COMPILATION_ERROR]{Color.RESET}\n{e.message}",
             file=sys.stderr,
@@ -329,16 +400,17 @@ def test_command(args: argparse.Namespace) -> int:
         if discovered is not None:
             cases_dir = discovered
         else:
-            print(
-                "Error: No cases directory specified with --cases, and none of "
+            return _emit_cli_error(
+                "test",
+                "No cases directory specified with --cases, and none of "
                 "('cases/', 'testcases/', 'tests/') were auto-discovered.",
-                file=sys.stderr,
+                args,
             )
-            return 1
 
     if not cases_dir.is_dir():
-        print(f"Error: Cases directory '{cases_dir}' not found.", file=sys.stderr)
-        return 1
+        return _emit_cli_error(
+            "test", f"Cases directory '{cases_dir}' not found.", args
+        )
 
     mode_str = args.mode.lower()
     epsilon_val = getattr(args, "epsilon", 1e-4)
@@ -363,11 +435,11 @@ def test_command(args: argparse.Namespace) -> int:
     runner = BatchRunner()
     cases = runner.discover_test_cases(cases_dir)
     if not cases:
-        print(
+        return _emit_cli_error(
+            "test",
             f"No test cases (*.in with matching *.out/*.ans) found in '{cases_dir}'.",
-            file=sys.stderr,
+            args,
         )
-        return 1
 
     workers = getattr(args, "workers", 1) or 1
     worker_label = f", {workers} workers" if workers > 1 else ""
@@ -469,28 +541,24 @@ def fuzz_command(args: argparse.Namespace) -> int:
     raw_path = _clean_path_input(args.binary)
     validation_err = _validate_source_file(raw_path)
     if validation_err:
-        print(f"Error: {validation_err}", file=sys.stderr)
-        return 1
+        return _emit_cli_error("fuzz", validation_err, args)
 
     try:
         comp_res = CompilerManager.prepare(raw_path)
         target_exec = comp_res.executable_path
     except CompilationError as e:
-        print(f"Error: {e.message}", file=sys.stderr)
-        return 1
+        return _emit_cli_error("fuzz", e.message, args)
 
     oracle_path = _clean_path_input(args.oracle) if args.oracle else None
     if oracle_path is not None:
         val_err = _validate_source_file(oracle_path)
         if val_err:
-            print(f"Error with oracle: {val_err}", file=sys.stderr)
-            return 1
+            return _emit_cli_error("fuzz", f"Oracle error: {val_err}", args)
         try:
             oracle_comp = CompilerManager.prepare(oracle_path)
             oracle_path = oracle_comp.executable_path
         except CompilationError as e:
-            print(f"Error compiling oracle: {e.message}", file=sys.stderr)
-            return 1
+            return _emit_cli_error("fuzz", f"Error compiling oracle: {e.message}", args)
 
     workers = getattr(args, "workers", 1)
     iterations = getattr(args, "iterations", 50)
