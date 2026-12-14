@@ -40,6 +40,9 @@ jobs:
       - name: Run Mypy Type Check
         run: mypy src/
 
+      - name: Verify Version & Manifest Sync
+        run: python scripts/check_version_sync.py
+
       - name: Run Test Suite
         run: python -m tests.test
 
