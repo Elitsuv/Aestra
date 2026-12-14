@@ -123,16 +123,29 @@ aestra run solution.cpp
 
 ---
 
-### Method E: Interactive Terminal (Zero Typing / Drag-and-Drop)
+### Method E: Create Solutions & Cases Directly in Terminal (`aestra new` / `aestra lang`)
+
+You do not need to leave your terminal to set up a language, solution file, or sample test cases:
+
+```bash
+# 1. Save your preferred default language (cpp, py, c, rs, go):
+aestra lang cpp
+
+# 2. Interactive creation (pick language, paste code until 'END', add cases/01.in & 01.out):
+aestra new
+
+# 3. Or run without passing a file path — Aestra auto-detects solution.* / main.* in CWD:
+aestra test
+```
+
+### Method F: Interactive Terminal (Zero Typing / Auto-Detect / Drag-and-Drop)
 
 1. Open your terminal and simply type:
    ```bash
    aestra
    ```
-2. Press **`2`** for **Batch Test Suite**.
-3. When prompted for target file, simply **drag and drop** your `solution.cpp` from File Explorer into the terminal window and press **Enter**.
-4. When prompted for testcases directory, **drag and drop** your `cases` folder into the terminal and press **Enter**.
-5. Press **Enter** to accept default limits. Done!
+2. Select **`[7]`** to pick a language, paste code, and add sample test cases directly in the shell, or press **`[8]`** to set your default language.
+3. For **`[1]`**, **`[2]`**, or **`[3]`**, either **drag and drop** your file/folder or press **Enter** to let Aestra auto-detect `solution.*` and `cases/` in your current directory.
 
 ---
 

@@ -19,6 +19,17 @@ from src.compiler import CompilationError, CompilerManager
 from src.config import ExecutionLimits
 from src.engine import NativeEngine, get_engine
 from src.path_diagnostics import collect_path_diagnosis
+from src.quickstart import (
+    SUPPORTED_LANGUAGES,
+    check_language_compiler_ready,
+    create_solution_workspace,
+    find_candidate_sources,
+    get_preferred_language,
+    is_aestra_discoverable_on_path,
+    normalize_language,
+    read_multiline_terminal_input,
+    set_preferred_language,
+)
 from src.runner import BatchRunner
 from src.sdk import Fuzzer, Minimizer
 
@@ -297,6 +308,360 @@ def _validate_source_file(path: Path) -> str | None:
     return None
 
 
+def _resolve_target_path(
+    raw_binary: str | None,
+    command: str,
+    args: argparse.Namespace,
+    *,
+    allow_interactive_pick: bool = False,
+) -> tuple[Path | None, str | None]:
+    """Resolves a CLI target path or auto-discovers candidates when path is omitted."""
+    if raw_binary is not None and raw_binary.strip():
+        return _clean_path_input(raw_binary), None
+
+    preferred_lang = get_preferred_language()
+    candidates = find_candidate_sources(preferred_lang=preferred_lang)
+    is_json = bool(getattr(args, "json", False))
+
+    if len(candidates) == 1:
+        chosen = candidates[0]
+        if not is_json:
+            print(
+                f"  {Color.CYAN}[Auto-detected]{Color.RESET} Using source file '{chosen.name}'"
+            )
+        return chosen, None
+
+    if len(candidates) > 1:
+        names = ", ".join(p.name for p in candidates[:5])
+        if allow_interactive_pick and not is_json and sys.stdin.isatty():
+            print(f"  {Color.CYAN}Multiple source files found:{Color.RESET}")
+            for idx, cand in enumerate(candidates, start=1):
+                print(f"    [{idx}] {cand.name}")
+            picked = input("  Choose number or enter file path: ").strip()
+            if picked.isdigit() and 1 <= int(picked) <= len(candidates):
+                return candidates[int(picked) - 1], None
+            if picked:
+                return _clean_path_input(picked), None
+
+        return None, (
+            f"No file path provided. Multiple source files found in current directory "
+            f"({names}). Specify one: aestra {command} <file>"
+        )
+
+    return None, (
+        "No file path provided and no solution files (.cpp, .py, .c, .rs, .go) "
+        "were found in this directory. Run 'aestra new' to pick a language and add "
+        f"code in the terminal, or pass a file path: aestra {command} <file>"
+    )
+
+
+def _emit_quickstart_json_error(message: str, args: argparse.Namespace) -> int:
+    if getattr(args, "json", False):
+        print(json.dumps({"ok": False, "error_message": message}, indent=2))
+    else:
+        print(f"Error: {message}", file=sys.stderr)
+    return 1
+
+
+def lang_command(args: argparse.Namespace) -> int:
+    """Inspects or sets the default competitive programming language."""
+    raw_lang = getattr(args, "language", None)
+    is_json = bool(getattr(args, "json", False))
+
+    if raw_lang:
+        try:
+            canonical = set_preferred_language(raw_lang)
+        except ValueError as err:
+            return _emit_quickstart_json_error(str(err), args)
+        spec = SUPPORTED_LANGUAGES[canonical]
+        ready, compiler_path = check_language_compiler_ready(canonical)
+        if is_json:
+            print(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "default_language": canonical,
+                        "display_name": spec.display_name,
+                        "extension": spec.extension,
+                        "compiler_ready": ready,
+                        "compiler_path": compiler_path,
+                    },
+                    indent=2,
+                )
+            )
+            return 0
+        print(
+            f"  {Color.GREEN}[Default Language]{Color.RESET} Set to "
+            f"{Color.BOLD}{spec.display_name}{Color.RESET} ({spec.extension})"
+        )
+        if ready:
+            print(f"  {Color.GRAY}Toolchain ready: {compiler_path}{Color.RESET}")
+        else:
+            print(
+                f"  {Color.YELLOW}[Warning]{Color.RESET} No {spec.compiler_key} compiler "
+                "found on PATH. Run 'aestra doctor' for details."
+            )
+        return 0
+
+    current = get_preferred_language()
+    if is_json:
+        langs_payload = {}
+        for key, spec in SUPPORTED_LANGUAGES.items():
+            ready, compiler_path = check_language_compiler_ready(key)
+            langs_payload[key] = {
+                "display_name": spec.display_name,
+                "extension": spec.extension,
+                "compiler_ready": ready,
+                "compiler_path": compiler_path,
+            }
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "default_language": current,
+                    "supported_languages": langs_payload,
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    current_label = (
+        f"{SUPPORTED_LANGUAGES[current].display_name} ({current})"
+        if current in SUPPORTED_LANGUAGES
+        else "Not set"
+    )
+    print(f"\n  {Color.CYAN}Default Language:{Color.RESET} {current_label}")
+    print("  Supported languages:")
+    for key, spec in SUPPORTED_LANGUAGES.items():
+        ready, _ = check_language_compiler_ready(key)
+        badge = (
+            f"{Color.GREEN}ready{Color.RESET}"
+            if ready
+            else f"{Color.YELLOW}compiler missing{Color.RESET}"
+        )
+        marker = "*" if key == current else " "
+        print(
+            f"  {marker} {Color.BOLD}{key:<4}{Color.RESET} {spec.display_name:<14} ({spec.extension})  [{badge}]"
+        )
+    print(f"\n  {Color.GRAY}Set default with: aestra lang cpp{Color.RESET}\n")
+    return 0
+
+
+def _prompt_language_choice(default_lang: str | None) -> str:
+    keys = list(SUPPORTED_LANGUAGES.keys())
+    print(f"\n  {Color.CYAN}Select Language:{Color.RESET}")
+    for idx, key in enumerate(keys, start=1):
+        spec = SUPPORTED_LANGUAGES[key]
+        ready, _ = check_language_compiler_ready(key)
+        status = "ready" if ready else "compiler not found"
+        default_tag = " [default]" if key == default_lang else ""
+        print(
+            f"    [{idx}] {spec.display_name:<14} ({spec.extension}) - {status}{default_tag}"
+        )
+
+    fallback = default_lang if default_lang in SUPPORTED_LANGUAGES else "py"
+    raw = input(
+        f"  Choose language [1-{len(keys)} or name, default '{fallback}']: "
+    ).strip()
+    if not raw:
+        return fallback
+    if raw.isdigit() and 1 <= int(raw) <= len(keys):
+        return keys[int(raw) - 1]
+    resolved = normalize_language(raw)
+    if resolved is not None:
+        return resolved
+    print(f"  {Color.YELLOW}Unrecognized '{raw}', using '{fallback}'.{Color.RESET}")
+    return fallback
+
+
+def new_command(args: argparse.Namespace) -> int:
+    """Creates a solution file (and optional testcases) directly from the terminal."""
+    code, _created_path = _execute_new_workflow(args)
+    return code
+
+
+def _execute_new_workflow(args: argparse.Namespace) -> tuple[int, Path | None]:
+    """Runs the terminal solution-creation workflow and returns (exit_code, created_path)."""
+    is_json = bool(getattr(args, "json", False))
+    raw_lang = getattr(args, "lang", None)
+    saved_lang = get_preferred_language()
+
+    if raw_lang:
+        lang = normalize_language(raw_lang)
+        if lang is None:
+            supported = ", ".join(SUPPORTED_LANGUAGES.keys())
+            return (
+                _emit_quickstart_json_error(
+                    f"Unsupported language '{raw_lang}'. Choose one of: {supported}",
+                    args,
+                ),
+                None,
+            )
+    elif (
+        getattr(args, "template", False)
+        or getattr(args, "code", None) is not None
+        or is_json
+    ):
+        lang = saved_lang or "py"
+    else:
+        lang = _prompt_language_choice(saved_lang)
+
+    if getattr(args, "set_default", False) or saved_lang is None:
+        set_preferred_language(lang)
+
+    spec = SUPPORTED_LANGUAGES[lang]
+    raw_filename = getattr(args, "file", None)
+    if (
+        raw_filename is None
+        and not is_json
+        and not getattr(args, "template", False)
+        and getattr(args, "code", None) is None
+        and not getattr(args, "paste", False)
+    ):
+        entered_name = input(
+            f"  Filename [default: solution{spec.extension}]: "
+        ).strip()
+        if entered_name:
+            raw_filename = entered_name
+
+    code_text: str | None = getattr(args, "code", None)
+    use_paste = bool(getattr(args, "paste", False))
+    use_template = bool(getattr(args, "template", False))
+
+    if code_text is None and use_paste:
+        code_text = read_multiline_terminal_input(
+            f"  {Color.CYAN}Paste/type your {spec.display_name} code below.{Color.RESET}\n"
+            f"  {Color.GRAY}Finish on a new line with 'END' (leave empty to use starter template):{Color.RESET}"
+        )
+    elif code_text is None and not use_template and not is_json:
+        mode = input(
+            "  Code entry: [1] Paste/type in terminal  [2] Starter template [default: 1]: "
+        ).strip()
+        if mode != "2":
+            code_text = read_multiline_terminal_input(
+                f"  {Color.CYAN}Paste/type your {spec.display_name} code below.{Color.RESET}\n"
+                f"  {Color.GRAY}Finish on a new line with 'END' (leave empty to use starter template):{Color.RESET}"
+            )
+
+    sample_in: str | None = getattr(args, "sample_in", None)
+    sample_out: str | None = getattr(args, "sample_out", None)
+    if (
+        sample_in is None
+        and sample_out is None
+        and not use_template
+        and not is_json
+        and not getattr(args, "no_cases", False)
+    ):
+        add_case = (
+            input("  Add sample testcase (cases/01.in & 01.out)? [y/N]: ")
+            .strip()
+            .lower()
+        )
+        if add_case in ("y", "yes"):
+            sample_in = read_multiline_terminal_input(
+                f"  {Color.CYAN}Sample input (finish with 'END'):{Color.RESET}"
+            )
+            sample_out = read_multiline_terminal_input(
+                f"  {Color.CYAN}Expected output (finish with 'END'):{Color.RESET}"
+            )
+
+    overwrite = bool(getattr(args, "force", False))
+    try:
+        sol_path, cases_dir, created_case = create_solution_workspace(
+            language=lang,
+            filename=raw_filename,
+            code=code_text,
+            sample_input=sample_in,
+            sample_expected=sample_out,
+            overwrite=overwrite,
+        )
+    except FileExistsError as err:
+        if not is_json and not overwrite:
+            resp = (
+                input(f"  {Color.YELLOW}{err}{Color.RESET}\n  Overwrite? [y/N]: ")
+                .strip()
+                .lower()
+            )
+            if resp in ("y", "yes"):
+                sol_path, cases_dir, created_case = create_solution_workspace(
+                    language=lang,
+                    filename=raw_filename,
+                    code=code_text,
+                    sample_input=sample_in,
+                    sample_expected=sample_out,
+                    overwrite=True,
+                )
+            else:
+                return 1, None
+        else:
+            return _emit_quickstart_json_error(str(err), args), None
+    except (ValueError, OSError) as err:
+        return _emit_quickstart_json_error(str(err), args), None
+
+    ready, compiler_path = check_language_compiler_ready(lang)
+
+    if is_json:
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "language": lang,
+                    "file": str(sol_path),
+                    "cases_dir": str(cases_dir) if cases_dir else None,
+                    "case_created": created_case,
+                    "compiler_ready": ready,
+                    "compiler_path": compiler_path,
+                },
+                indent=2,
+            )
+        )
+        return 0, sol_path
+
+    print(f"\n  {Color.GREEN}[Created]{Color.RESET} {sol_path} ({spec.display_name})")
+    if created_case and cases_dir is not None:
+        print(f"  {Color.GREEN}[Created]{Color.RESET} Sample testcase in {cases_dir}")
+    if not ready:
+        print(
+            f"  {Color.YELLOW}[Warning]{Color.RESET} {spec.compiler_key} compiler not found on PATH. "
+            "Run 'aestra doctor' for installation diagnostics."
+        )
+
+    if getattr(args, "test", False):
+        return (
+            test_command(
+                argparse.Namespace(
+                    binary=str(sol_path),
+                    cases=str(cases_dir) if cases_dir else None,
+                    mode="token",
+                    time_limit=2000,
+                    memory_limit=512,
+                    workers=1,
+                    json=False,
+                )
+            ),
+            sol_path,
+        )
+    if getattr(args, "run", False):
+        return (
+            run_command(
+                argparse.Namespace(
+                    binary=str(sol_path),
+                    input="",
+                    time_limit=2000,
+                    memory_limit=512,
+                    json=False,
+                )
+            ),
+            sol_path,
+        )
+
+    print(
+        f"  {Color.GRAY}Next: run 'aestra test {sol_path.name}' or 'aestra run {sol_path.name}'{Color.RESET}\n"
+    )
+    return 0, sol_path
+
+
 def _emit_cli_error(command: str, message: str, args: argparse.Namespace) -> int:
     """Emits a pre-execution error respecting --json contracts and NO_COLOR."""
     if getattr(args, "json", False):
@@ -347,7 +712,30 @@ def _emit_cli_error(command: str, message: str, args: argparse.Namespace) -> int
 
 
 def run_command(args: argparse.Namespace) -> int:
-    raw_path = _clean_path_input(args.binary)
+    resolved, resolve_err = _resolve_target_path(
+        getattr(args, "binary", None), "run", args
+    )
+    if resolved is None:
+        err_msg = resolve_err or "No target file specified."
+        if getattr(args, "json", False):
+            payload = {
+                "status": "ERROR",
+                "is_success": False,
+                "cpu_time_ms": 0.0,
+                "peak_memory_mb": 0.0,
+                "exit_code": 1,
+                "stdout": "",
+                "stderr": err_msg,
+                "error_message": err_msg,
+                "engine": get_engine().engine_name,
+                "engine_precision": get_engine().precision_disclosure,
+            }
+            print(json.dumps(payload, indent=2))
+        else:
+            print(f"Error: {err_msg}", file=sys.stderr)
+        return 1
+
+    raw_path = resolved
     validation_err = _validate_source_file(raw_path)
     if validation_err:
         return _emit_cli_error("run", validation_err, args)
@@ -425,7 +813,31 @@ def run_command(args: argparse.Namespace) -> int:
 
 
 def test_command(args: argparse.Namespace) -> int:
-    raw_path = _clean_path_input(args.binary)
+    resolved, resolve_err = _resolve_target_path(
+        getattr(args, "binary", None), "test", args
+    )
+    if resolved is None:
+        err_msg = resolve_err or "No target file specified."
+        if getattr(args, "json", False):
+            engine = get_engine()
+            payload = {
+                "overall_verdict": "ERROR",
+                "passed": 0,
+                "total": 0,
+                "total_cpu_time_ms": 0.0,
+                "max_peak_memory_mb": 0.0,
+                "is_all_passed": False,
+                "error_message": err_msg,
+                "engine": engine.engine_name,
+                "engine_precision": engine.precision_disclosure,
+                "results": [],
+            }
+            print(json.dumps(payload, indent=2))
+        else:
+            print(f"Error: {err_msg}", file=sys.stderr)
+        return 1
+
+    raw_path = resolved
     validation_err = _validate_source_file(raw_path)
     if validation_err:
         return _emit_cli_error("test", validation_err, args)
@@ -592,7 +1004,29 @@ def test_command(args: argparse.Namespace) -> int:
 
 
 def fuzz_command(args: argparse.Namespace) -> int:
-    raw_path = _clean_path_input(args.binary)
+    resolved, resolve_err = _resolve_target_path(
+        getattr(args, "binary", None), "fuzz", args
+    )
+    if resolved is None:
+        err_msg = resolve_err or "No target file specified."
+        if getattr(args, "json", False):
+            engine = get_engine()
+            payload = {
+                "found_bug": False,
+                "iterations_run": 0,
+                "failing_input": None,
+                "minimized_input": None,
+                "oracle_output": None,
+                "error_message": err_msg,
+                "engine": engine.engine_name,
+                "engine_precision": engine.precision_disclosure,
+            }
+            print(json.dumps(payload, indent=2))
+        else:
+            print(f"Error: {err_msg}", file=sys.stderr)
+        return 1
+
+    raw_path = resolved
     validation_err = _validate_source_file(raw_path)
     if validation_err:
         return _emit_cli_error("fuzz", validation_err, args)
@@ -877,9 +1311,63 @@ def uninstall_command(_args: argparse.Namespace | None = None) -> int:
     return 0
 
 
+def _interactive_resolve_source(prompt_text: str) -> Path | None:
+    """Prompts for a source file in the interactive shell with empty-input auto-discovery."""
+    raw_path = input(prompt_text).strip()
+    if not raw_path:
+        candidates = find_candidate_sources(preferred_lang=get_preferred_language())
+        if len(candidates) == 1:
+            chosen = candidates[0]
+            print(f"  {Color.CYAN}[Auto-detected]{Color.RESET} Using '{chosen.name}'")
+            return chosen
+        if len(candidates) > 1:
+            print(f"  {Color.CYAN}Multiple source files found:{Color.RESET}")
+            for idx, cand in enumerate(candidates, start=1):
+                print(f"    [{idx}] {cand.name}")
+            pick = input("  Choose number or enter file path: ").strip()
+            if pick.isdigit() and 1 <= int(pick) <= len(candidates):
+                return candidates[int(pick) - 1]
+            if pick:
+                path = _clean_path_input(pick)
+                val_err = _validate_source_file(path)
+                if val_err:
+                    print(f"  {Color.RED}[Error]{Color.RESET} {val_err}\n")
+                    return None
+                return path
+            print(f"  {Color.YELLOW}[Cancelled]{Color.RESET} No file selected.\n")
+            return None
+
+        print(
+            f"  {Color.YELLOW}[Missing Path]{Color.RESET} No file path entered and no "
+            "solution files (.cpp, .py, .c, .rs, .go) found in this folder."
+        )
+        create_now = (
+            input("  Create a solution right here in terminal? [y/N]: ").strip().lower()
+        )
+        if create_now in ("y", "yes"):
+            new_command(argparse.Namespace(json=False))
+            refreshed = find_candidate_sources(preferred_lang=get_preferred_language())
+            if len(refreshed) == 1:
+                return refreshed[0]
+        print()
+        return None
+
+    path = _clean_path_input(raw_path)
+    validation_err = _validate_source_file(path)
+    if validation_err:
+        print(f"  {Color.RED}[Error]{Color.RESET} {validation_err}\n")
+        return None
+    return path
+
+
 def interactive_shell() -> int:
     """Launches an interactive console window for Aestra."""
     print(_safe_console_text(SHELL_HEADER))
+    if not is_aestra_discoverable_on_path():
+        print(
+            f"  {Color.YELLOW}[PATH Tip]{Color.RESET} 'aestra' was not detected on your system PATH. "
+            "Run 'doctor' for exact setup commands.\n"
+        )
     update_tag = check_for_updates()
     if update_tag:
         print(
@@ -898,11 +1386,18 @@ def interactive_shell() -> int:
         else "SubprocessEngine (Universal Fallback)"
     )
     host_info = f"{platform.system()} {platform.machine()} ({platform.python_implementation()} {platform.python_version()})"
+    pref_lang = get_preferred_language()
+    pref_label = (
+        SUPPORTED_LANGUAGES[pref_lang].display_name
+        if pref_lang in SUPPORTED_LANGUAGES
+        else "Not set (select [8] or run 'lang')"
+    )
     print(
         _safe_console_text(
             f"  {Color.CYAN}╭─ System Environment ──────────────────────────────────────────╮{Color.RESET}\n"
             f"  {Color.CYAN}│{Color.RESET}  Active Sandbox : {Color.GREEN}{engine_name:<46}{Color.RESET}{Color.CYAN}│{Color.RESET}\n"
             f"  {Color.CYAN}│{Color.RESET}  Host Platform  : {host_info:<46}{Color.CYAN}│{Color.RESET}\n"
+            f"  {Color.CYAN}│{Color.RESET}  Default Lang   : {pref_label:<46}{Color.CYAN}│{Color.RESET}\n"
             f"  {Color.CYAN}╰───────────────────────────────────────────────────────────────╯{Color.RESET}\n"
         )
     )
@@ -912,13 +1407,14 @@ def interactive_shell() -> int:
         f"  {Color.CYAN}│{Color.RESET}  {Color.CYAN}[1]{Color.RESET} {Color.BOLD}Run Solution{Color.RESET}     Benchmark source or binary (.cpp, .py)    {Color.CYAN}│{Color.RESET}\n"
         f"  {Color.CYAN}│{Color.RESET}  {Color.CYAN}[2]{Color.RESET} {Color.BOLD}Batch Test{Color.RESET}       Test solution against cases/ directory    {Color.CYAN}│{Color.RESET}\n"
         f"  {Color.CYAN}│{Color.RESET}  {Color.CYAN}[3]{Color.RESET} {Color.BOLD}Stress & Fuzz{Color.RESET}    Auto-fuzz edge cases with DDmin minimizer {Color.CYAN}│{Color.RESET}\n"
-        f"  {Color.CYAN}│{Color.RESET}  {Color.CYAN}[4]{Color.RESET} {Color.BOLD}System Doctor{Color.RESET}    Inspect compilers & toolchain health      {Color.CYAN}│{Color.RESET}\n"
+        f"  {Color.CYAN}│{Color.RESET}  {Color.CYAN}[4]{Color.RESET} {Color.BOLD}System Doctor{Color.RESET}    Inspect compilers, PATH & toolchain health{Color.CYAN}│{Color.RESET}\n"
         f"  {Color.CYAN}│{Color.RESET}  {Color.CYAN}[5]{Color.RESET} {Color.BOLD}Clean Cache{Color.RESET}      Wipe cached binaries (.aestra/build)      {Color.CYAN}│{Color.RESET}\n"
         f"  {Color.CYAN}│{Color.RESET}  {Color.CYAN}[6]{Color.RESET} {Color.BOLD}Uninstall{Color.RESET}        Launch native uninstallation wizard       {Color.CYAN}│{Color.RESET}\n"
+        f"  {Color.CYAN}│{Color.RESET}  {Color.CYAN}[7]{Color.RESET} {Color.BOLD}New / Paste Code{Color.RESET} Pick language, add code & cases in shell  {Color.CYAN}│{Color.RESET}\n"
+        f"  {Color.CYAN}│{Color.RESET}  {Color.CYAN}[8]{Color.RESET} {Color.BOLD}Set Language{Color.RESET}     Configure default coding language         {Color.CYAN}│{Color.RESET}\n"
         f"  {Color.CYAN}│{Color.RESET}  {Color.GRAY}[0] Exit{Color.RESET}                                                       {Color.CYAN}│{Color.RESET}\n"
         f"  {Color.CYAN}╰───────────────────────────────────────────────────────────────╯{Color.RESET}\n"
-        f"  {Color.YELLOW}✦ Quick Start:{Color.RESET} {Color.GRAY}Type a number {Color.RESET}(1-6){Color.GRAY}, enter a command {Color.RESET}(e.g. doctor){Color.GRAY},\n"
-        f"                 or pass a file path directly {Color.RESET}(e.g. solution.cpp){Color.GRAY}.{Color.RESET}\n"
+        f"  {Color.YELLOW}✦ Quick Start:{Color.RESET} {Color.GRAY}Type a number {Color.RESET}(0-8){Color.GRAY} or a command {Color.RESET}(new, lang, run, test, doctor){Color.GRAY}.{Color.RESET}\n"
     )
 
     prompt_sym = (
@@ -941,11 +1437,10 @@ def interactive_shell() -> int:
                 return 0
 
             elif choice in ("1", "run"):
-                raw_path = input("  Enter target file (e.g. solution.cpp, main.py): ")
-                path = _clean_path_input(raw_path)
-                validation_err = _validate_source_file(path)
-                if validation_err:
-                    print(f"  {Color.RED}[Error]{Color.RESET} {validation_err}\n")
+                path = _interactive_resolve_source(
+                    "  Enter target file (press Enter to auto-detect): "
+                )
+                if path is None:
                     continue
 
                 inp_data = input("  Standard input (press Enter for none): ")
@@ -965,15 +1460,30 @@ def interactive_shell() -> int:
                 print()
 
             elif choice in ("2", "test"):
-                raw_path = input("  Enter target file (e.g. solution.cpp, main.py): ")
-                path = _clean_path_input(raw_path)
-                validation_err = _validate_source_file(path)
-                if validation_err:
-                    print(f"  {Color.RED}[Error]{Color.RESET} {validation_err}\n")
+                path = _interactive_resolve_source(
+                    "  Enter target file (press Enter to auto-detect): "
+                )
+                if path is None:
                     continue
 
-                raw_cases = input("  Enter testcases directory: ")
-                cases_dir = _clean_path_input(raw_cases)
+                raw_cases = input(
+                    "  Enter testcases directory (press Enter to auto-discover): "
+                ).strip()
+                if raw_cases:
+                    cases_dir = _clean_path_input(raw_cases)
+                else:
+                    discovered = _discover_default_cases_dir(path)
+                    if discovered is None:
+                        print(
+                            f"  {Color.RED}[Error]{Color.RESET} No cases directory entered and none of "
+                            "('cases/', 'testcases/', 'tests/') were found.\n"
+                        )
+                        continue
+                    cases_dir = discovered
+                    print(
+                        f"  {Color.CYAN}[Auto-detected]{Color.RESET} Using cases directory '{cases_dir}'"
+                    )
+
                 if not cases_dir.is_dir():
                     print(
                         f"  {Color.RED}[Error]{Color.RESET} Directory '{cases_dir}' does not exist.\n"
@@ -1008,11 +1518,10 @@ def interactive_shell() -> int:
                 print()
 
             elif choice in ("3", "fuzz"):
-                raw_path = input("  Enter target file to fuzz: ")
-                path = _clean_path_input(raw_path)
-                validation_err = _validate_source_file(path)
-                if validation_err:
-                    print(f"  {Color.RED}[Error]{Color.RESET} {validation_err}\n")
+                path = _interactive_resolve_source(
+                    "  Enter target file to fuzz (press Enter to auto-detect): "
+                )
+                if path is None:
                     continue
 
                 iter_str = input("  Number of iterations [default: 50]: ").strip()
@@ -1046,39 +1555,80 @@ def interactive_shell() -> int:
             elif choice in ("6", "uninstall"):
                 uninstall_command()
 
+            elif choice in ("7", "new", "init"):
+                exit_c, created_path = _execute_new_workflow(
+                    argparse.Namespace(json=False)
+                )
+                if exit_c == 0 and created_path is not None:
+                    next_act = input(
+                        "  Run now? [1] Batch Test  [2] Run with stdin  [Enter] Menu: "
+                    ).strip()
+                    if next_act == "1":
+                        test_command(
+                            argparse.Namespace(
+                                binary=str(created_path),
+                                cases=None,
+                                mode="token",
+                                time_limit=2000,
+                                memory_limit=512,
+                                workers=1,
+                            )
+                        )
+                    elif next_act == "2":
+                        stdin_val = input("  Standard input (press Enter for none): ")
+                        run_command(
+                            argparse.Namespace(
+                                binary=str(created_path),
+                                input=stdin_val,
+                                time_limit=2000,
+                                memory_limit=512,
+                            )
+                        )
+
+            elif choice in ("8", "lang"):
+                picked_lang = _prompt_language_choice(get_preferred_language())
+                lang_command(argparse.Namespace(language=picked_lang, json=False))
+
             else:
                 parts = choice.split()
                 cmd = parts[0].lower()
                 if cmd == "doctor":
                     doctor_command()
-                elif cmd == "run" and len(parts) > 1:
-                    path = _clean_path_input(parts[1])
-                    val_err = _validate_source_file(path)
-                    if val_err:
-                        print(f"  {Color.RED}[Error]{Color.RESET} {val_err}\n")
-                        continue
+                elif cmd == "lang":
+                    lang_command(
+                        argparse.Namespace(
+                            language=parts[1] if len(parts) > 1 else None,
+                            json=False,
+                        )
+                    )
+                elif cmd in ("new", "init"):
+                    new_command(
+                        argparse.Namespace(
+                            lang=parts[1] if len(parts) > 1 else None,
+                            json=False,
+                        )
+                    )
+                elif cmd == "run":
                     ns = argparse.Namespace(
-                        binary=str(path), input="", time_limit=2000, memory_limit=512
+                        binary=parts[1] if len(parts) > 1 else None,
+                        input="",
+                        time_limit=2000,
+                        memory_limit=512,
                     )
                     run_command(ns)
-                elif cmd == "test" and len(parts) > 2:
-                    bin_p = _clean_path_input(parts[1])
-                    val_err = _validate_source_file(bin_p)
-                    if val_err:
-                        print(f"  {Color.RED}[Error]{Color.RESET} {val_err}\n")
-                        continue
-                    cas_p = _clean_path_input(parts[2])
+                elif cmd == "test":
                     ns = argparse.Namespace(
-                        binary=str(bin_p),
-                        cases=str(cas_p),
+                        binary=parts[1] if len(parts) > 1 else None,
+                        cases=parts[2] if len(parts) > 2 else None,
                         mode="token",
                         time_limit=2000,
                         memory_limit=512,
+                        workers=1,
                     )
                     test_command(ns)
                 else:
                     print(
-                        f"  {Color.YELLOW}[Unknown command]{Color.RESET} '{choice}'. Enter 0-5 to select an option.\n"
+                        f"  {Color.YELLOW}[Unknown command]{Color.RESET} '{choice}'. Enter 0-8 to select an option.\n"
                     )
 
         except (KeyboardInterrupt, EOFError):
@@ -1116,20 +1666,121 @@ def main(argv: list[str] | None = None) -> int:
         parents=[color_parser],
         epilog="""Examples:
   aestra                                  Launch interactive shell
+  aestra new --lang cpp                   Create solution + paste code & cases in terminal
+  aestra lang cpp                         Set default language for quickstart
   aestra doctor                           Inspect toolchains & environment health
   aestra run ./solution.cpp               Run with microsecond telemetry
-  aestra test ./solution.py --cases ./in  Run batch test suite
+  aestra test                             Auto-detect solution & cases/ and run tests
   aestra fuzz ./solution.py --iterations 100 --workers 4
 """,
     )
     subparsers = parser.add_subparsers(dest="command", help="Available subcommands")
+
+    new_parser = subparsers.add_parser(
+        "new",
+        aliases=["init"],
+        help="Pick language, add/paste solution code & sample cases right in the terminal",
+        parents=[color_parser],
+    )
+    new_parser.add_argument(
+        "--lang",
+        type=str,
+        default=None,
+        help="Target language (cpp, py, c, rs, go)",
+    )
+    new_parser.add_argument(
+        "--file",
+        type=str,
+        default=None,
+        help="Target filename (default: solution.<ext>)",
+    )
+    new_parser.add_argument(
+        "--code",
+        type=str,
+        default=None,
+        help="Inline source code to write directly without opening an editor",
+    )
+    new_parser.add_argument(
+        "--paste",
+        action="store_true",
+        help="Paste or type multi-line source code directly in the terminal",
+    )
+    new_parser.add_argument(
+        "--template",
+        action="store_true",
+        help="Write the starter boilerplate template without prompting for code",
+    )
+    new_parser.add_argument(
+        "--sample-in",
+        type=str,
+        default=None,
+        help="Optional sample input string to save as cases/01.in",
+    )
+    new_parser.add_argument(
+        "--sample-out",
+        type=str,
+        default=None,
+        help="Optional expected output string to save as cases/01.out",
+    )
+    new_parser.add_argument(
+        "--no-cases",
+        action="store_true",
+        help="Skip sample testcase prompt",
+    )
+    new_parser.add_argument(
+        "--set-default",
+        action="store_true",
+        help="Save the selected language as your default preference",
+    )
+    new_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite target file if it already exists",
+    )
+    new_parser.add_argument(
+        "--test",
+        action="store_true",
+        help="Immediately run batch tests after creating the file",
+    )
+    new_parser.add_argument(
+        "--run",
+        action="store_true",
+        help="Immediately run the newly created file",
+    )
+    new_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit structured JSON payload to stdout",
+    )
+
+    lang_parser = subparsers.add_parser(
+        "lang",
+        help="View or set your default competitive programming language",
+        parents=[color_parser],
+    )
+    lang_parser.add_argument(
+        "language",
+        nargs="?",
+        default=None,
+        help="Language to set as default (cpp, py, c, rs, go)",
+    )
+    lang_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit structured JSON payload to stdout",
+    )
 
     run_parser = subparsers.add_parser(
         "run",
         help="Run a binary or source file under hardware resource limits",
         parents=[color_parser],
     )
-    run_parser.add_argument("binary", help="Path to executable binary or source file")
+    run_parser.add_argument(
+        "binary",
+        nargs="?",
+        default=None,
+        help="Path to executable binary or source file (auto-detected if omitted)",
+    )
     run_parser.add_argument(
         "--time-limit",
         type=int,
@@ -1156,7 +1807,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Run batch test cases against a binary or source file",
         parents=[color_parser],
     )
-    test_parser.add_argument("binary", help="Path to executable binary or source file")
+    test_parser.add_argument(
+        "binary",
+        nargs="?",
+        default=None,
+        help="Path to executable binary or source file (auto-detected if omitted)",
+    )
     test_parser.add_argument(
         "--cases",
         required=False,
@@ -1205,7 +1861,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Run automated concurrent fuzzing against edge cases",
         parents=[color_parser],
     )
-    fuzz_parser.add_argument("binary", help="Path to target binary or source file")
+    fuzz_parser.add_argument(
+        "binary",
+        nargs="?",
+        default=None,
+        help="Path to target binary or source file (auto-detected if omitted)",
+    )
     fuzz_parser.add_argument(
         "--oracle",
         type=str,
@@ -1286,7 +1947,11 @@ def main(argv: list[str] | None = None) -> int:
     if getattr(args, "no_color", False):
         Color.disable()
 
-    if args.command == "run":
+    if args.command in ("new", "init"):
+        return new_command(args)
+    elif args.command == "lang":
+        return lang_command(args)
+    elif args.command == "run":
         return run_command(args)
     elif args.command == "test":
         return test_command(args)

@@ -13,6 +13,7 @@ from tests.test_engine import EngineTests
 from tests.test_fuzzer import FuzzerTests
 from tests.test_minimizer import MinimizerTests
 from tests.test_path_diagnostics import PathDiagnosticsTests
+from tests.test_quickstart import QuickstartUXTests
 from tests.test_release_sync import ReleaseSyncTests
 from tests.test_runner import RunnerTests
 
@@ -27,6 +28,7 @@ TEST_CLASSES: list[type[unittest.TestCase]] = [
     CLITests,
     ContractAndMultiWorkerTests,
     PathDiagnosticsTests,
+    QuickstartUXTests,
     ReleaseSyncTests,
 ]
 

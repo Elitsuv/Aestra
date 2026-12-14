@@ -56,6 +56,7 @@
             <File Id="EnginePy" Source="src\engine.py" />
             <File Id="ModelsPy" Source="src\models.py" />
             <File Id="PathDiagPy" Source="src\path_diagnostics.py" />
+            <File Id="QuickstartPy" Source="src\quickstart.py" />
             <File Id="RunnerPy" Source="src\runner.py" />
             <File Id="SdkPy" Source="src\sdk.py" />
           </Component>

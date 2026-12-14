@@ -85,8 +85,8 @@ aestra run examples/quickstart/solution.py --input "10 20 30" --time-limit 1000 
 ### 3. Batch Test Against Sample Cases
 
 ```bash
-# Auto-discovers ./cases, ./testcases, or ./tests when --cases is omitted:
-aestra test examples/quickstart/solution.py --workers 4
+# Auto-discovers solution file AND ./cases, ./testcases, or ./tests:
+aestra test --workers 4
 
 # Custom directory and floating-point tolerance mode:
 aestra test solution.cpp --cases ./cases --workers 4 --mode float --epsilon 1e-6
@@ -105,6 +105,7 @@ aestra run solution.cpp --json
 aestra test solution.py --json
 aestra fuzz solution.py --json
 aestra doctor --json
+aestra new --lang py --template --json
 ```
 
 ---
@@ -130,6 +131,9 @@ aestra doctor --json
 ### Global Options
 
 - `--no-color`: Disable ANSI escape sequences (also respected automatically when `NO_COLOR` is set).
+
+> [!TIP]
+> If `aestra` is not recognized in your terminal after installing, run `python -m src.cli doctor` to check your `PATH` setup. See the [User Guide](docs/USER_GUIDE.md) for a full walkthrough.
 
 ---
 
