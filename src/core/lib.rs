@@ -3,8 +3,12 @@ use pyo3::prelude::*;
 #[cfg(unix)]
 mod sandbox_posix;
 
+#[allow(dead_code)]
+const DEFAULT_OUTPUT_LIMIT_BYTES: usize = 10 * 1024 * 1024;
+
 /// Executes a child process under hardware resource limits on POSIX platforms.
 #[pyfunction]
+#[pyo3(signature = (command, args, input_data, time_limit_ms, memory_limit_mb, output_limit_bytes = None))]
 fn execute_native(
     py: Python<'_>,
     command: String,
@@ -12,9 +16,11 @@ fn execute_native(
     input_data: String,
     time_limit_ms: u64,
     memory_limit_mb: u64,
+    output_limit_bytes: Option<usize>,
 ) -> PyResult<PyObject> {
     #[cfg(unix)]
     {
+        let out_limit = output_limit_bytes.unwrap_or(DEFAULT_OUTPUT_LIMIT_BYTES);
         let result = py.allow_threads(|| {
             sandbox_posix::execute_posix(
                 &command,
@@ -22,7 +28,7 @@ fn execute_native(
                 &input_data,
                 time_limit_ms,
                 memory_limit_mb,
-                64 * 1024 * 1024,
+                out_limit,
             )
         });
 
@@ -46,6 +52,7 @@ fn execute_native(
             input_data,
             time_limit_ms,
             memory_limit_mb,
+            output_limit_bytes,
         );
         Err(pyo3::exceptions::PyOSError::new_err(
             "POSIX execution sandbox is only supported on Linux/Unix systems.",

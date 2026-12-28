@@ -5,6 +5,7 @@ import contextlib
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -131,6 +132,7 @@ class NativeEngine(BaseEngine):
                 input_data,
                 limits.time_limit_ms,
                 limits.memory_limit_mb,
+                limits.output_limit_bytes,
             )
 
             status_str = telemetry.get("status", "INTERNAL_ERROR")
@@ -324,6 +326,115 @@ def _kill_process_tree(proc: subprocess.Popen[Any] | None) -> None:
         proc.kill()
 
 
+def _measure_windows_cpu_time_ms(proc_handle: int) -> float | None:
+    """Measures user + kernel CPU time of a Windows process handle in milliseconds."""
+    if sys.platform != "win32":
+        return None
+    with contextlib.suppress(Exception):
+        import ctypes
+        from ctypes import wintypes
+
+        ft_creation = wintypes.FILETIME()
+        ft_exit = wintypes.FILETIME()
+        ft_kernel = wintypes.FILETIME()
+        ft_user = wintypes.FILETIME()
+
+        windll = getattr(ctypes, "windll", None)
+        kernel32 = getattr(windll, "kernel32", None) if windll else None
+        func = getattr(kernel32, "GetProcessTimes", None) if kernel32 else None
+        if func is not None and bool(
+            func(
+                proc_handle,
+                ctypes.byref(ft_creation),
+                ctypes.byref(ft_exit),
+                ctypes.byref(ft_kernel),
+                ctypes.byref(ft_user),
+            )
+        ):
+            kernel_100ns = (ft_kernel.dwHighDateTime << 32) | ft_kernel.dwLowDateTime
+            user_100ns = (ft_user.dwHighDateTime << 32) | ft_user.dwLowDateTime
+            return (kernel_100ns + user_100ns) / 10_000.0
+    return None
+
+
+def _communicate_bounded(
+    proc: subprocess.Popen[str],
+    input_data: str,
+    timeout_sec: float,
+    output_limit_bytes: int,
+) -> tuple[str, str, bool, bool]:
+    """Feeds stdin and reads stdout/stderr with bounded memory, killing on flood or timeout."""
+    stdout_chunks: list[str] = []
+    stderr_chunks: list[str] = []
+    exceeded = threading.Event()
+    max_capture = output_limit_bytes + 1 if output_limit_bytes > 0 else 0
+
+    def _read_stream(stream: Any, target: list[str]) -> None:
+        if stream is None:
+            return
+        captured = 0
+        try:
+            while True:
+                chunk = stream.read(8192)
+                if not chunk:
+                    break
+                if max_capture > 0:
+                    remaining = max_capture - captured
+                    if remaining > 0:
+                        target.append(chunk[:remaining])
+                        captured += len(chunk[:remaining])
+                    if captured >= max_capture and not exceeded.is_set():
+                        exceeded.set()
+                        _kill_process_tree(proc)
+                        break
+                else:
+                    target.append(chunk)
+        except (OSError, ValueError):
+            pass
+        finally:
+            with contextlib.suppress(OSError, ValueError):
+                stream.close()
+
+    def _write_stdin() -> None:
+        if proc.stdin is None:
+            return
+        try:
+            if input_data:
+                proc.stdin.write(input_data)
+            proc.stdin.flush()
+        except (BrokenPipeError, OSError, ValueError):
+            pass
+        finally:
+            with contextlib.suppress(BrokenPipeError, OSError, ValueError):
+                proc.stdin.close()
+
+    t_in = threading.Thread(target=_write_stdin, daemon=True)
+    t_out = threading.Thread(
+        target=_read_stream, args=(proc.stdout, stdout_chunks), daemon=True
+    )
+    t_err = threading.Thread(
+        target=_read_stream, args=(proc.stderr, stderr_chunks), daemon=True
+    )
+    t_in.start()
+    t_out.start()
+    t_err.start()
+
+    timed_out = False
+    try:
+        proc.wait(timeout=timeout_sec)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        _kill_process_tree(proc)
+        with contextlib.suppress(Exception):
+            proc.wait(timeout=2.0)
+
+    t_in.join(timeout=1.0)
+    t_out.join(timeout=1.0)
+    t_err.join(timeout=1.0)
+
+    return "".join(stdout_chunks), "".join(stderr_chunks), exceeded.is_set(), timed_out
+
+
 class SubprocessEngine(BaseEngine):
     """Cross-platform fallback execution engine using process isolation and kernel telemetry."""
 
@@ -368,27 +479,52 @@ class SubprocessEngine(BaseEngine):
                 int(proc_handle_raw) if proc_handle_raw is not None else None
             )
 
-            stdout_str, stderr_str = proc.communicate(
-                input=input_data,
-                timeout=timeout_sec,
+            stdout_str, stderr_str, output_flooded, timed_out = _communicate_bounded(
+                proc, input_data, timeout_sec, limits.output_limit_bytes
             )
             elapsed_ms = (time.perf_counter() - start_time) * 1000.0
+
+            if timed_out:
+                return ExecutionResult(
+                    status=ExecutionStatus.TIME_LIMIT_EXCEEDED,
+                    stdout=stdout_str,
+                    stderr=stderr_str,
+                    exit_code=-1,
+                    cpu_time_ms=elapsed_ms,
+                    peak_memory_bytes=0,
+                    error_message=f"Time limit exceeded ({limits.time_limit_ms}ms)",
+                )
 
             peak_mem = 0
             if sys.platform == "win32" and proc_handle is not None:
                 peak_mem = _measure_windows_peak_memory(proc_handle)
+                win_cpu = _measure_windows_cpu_time_ms(proc_handle)
+                if win_cpu is not None and win_cpu > 0.0:
+                    elapsed_ms = win_cpu
             else:
                 peak_mem = _measure_posix_peak_memory()
 
             status = (
-                ExecutionStatus.OK
-                if proc.returncode == 0
-                else ExecutionStatus.RUNTIME_ERROR
+                ExecutionStatus.OUTPUT_LIMIT_EXCEEDED
+                if output_flooded
+                else (
+                    ExecutionStatus.OK
+                    if proc.returncode == 0
+                    else ExecutionStatus.RUNTIME_ERROR
+                )
             )
-            if limits.memory_limit_bytes > 0 and peak_mem > limits.memory_limit_bytes:
+            if (
+                not output_flooded
+                and limits.memory_limit_bytes > 0
+                and peak_mem > limits.memory_limit_bytes
+            ):
                 status = ExecutionStatus.MEMORY_LIMIT_EXCEEDED
 
-            err_msg: str | None = None
+            err_msg: str | None = (
+                f"Output limit exceeded ({limits.output_limit_bytes} bytes)"
+                if output_flooded
+                else None
+            )
             stdout_str, stderr_str, status, err_msg = _enforce_output_limits(
                 stdout_str, stderr_str, limits.output_limit_bytes, status, err_msg
             )
