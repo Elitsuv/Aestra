@@ -1282,6 +1282,34 @@ def main(argv: list[str] | None = None) -> int:
         parents=[color_parser],
     )
 
+    app_parser = subparsers.add_parser(
+        "app",
+        aliases=["gui"],
+        help="Launch the offline glassmorphic Aestra Studio desktop app",
+        parents=[color_parser],
+    )
+    app_parser.add_argument(
+        "--port",
+        type=int,
+        default=0,
+        help="Local loopback port (default: ephemeral port)",
+    )
+    app_parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Start local loopback server without opening a window",
+    )
+    app_parser.add_argument(
+        "--detached",
+        action="store_true",
+        help="Launch detached without a console window (Windows)",
+    )
+    app_parser.add_argument(
+        "--create-shortcut",
+        action="store_true",
+        help="Create Desktop and Start Menu shortcuts for Aestra Studio",
+    )
+
     args = parser.parse_args(argv)
     if getattr(args, "no_color", False):
         Color.disable()
@@ -1298,6 +1326,10 @@ def main(argv: list[str] | None = None) -> int:
         return uninstall_command(args)
     elif args.command == "interactive":
         return interactive_shell()
+    elif args.command in ("app", "gui"):
+        from src.app import app_command
+
+        return app_command(args)
     else:
         print(_safe_console_text(BANNER))
         parser.print_help()

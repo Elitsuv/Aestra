@@ -4,6 +4,7 @@ import sys
 import unittest
 from collections.abc import Callable
 
+from tests.test_app import AppTests
 from tests.test_checker import CheckerTests
 from tests.test_cli import CLITests
 from tests.test_compiler import CompilerTests
@@ -17,6 +18,7 @@ from tests.test_release_sync import ReleaseSyncTests
 from tests.test_runner import RunnerTests
 
 TEST_CLASSES: list[type[unittest.TestCase]] = [
+    AppTests,
     EngineTests,
     CheckerTests,
     RunnerTests,
