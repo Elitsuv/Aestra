@@ -52,7 +52,7 @@ def _load_version() -> str:
     try:
         return importlib.metadata.version("aestra")
     except importlib.metadata.PackageNotFoundError:
-        return "0.2.1"
+        return "1.2.0"
 
 
 VERSION = _load_version()

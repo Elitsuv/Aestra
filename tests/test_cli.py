@@ -323,7 +323,9 @@ class CLITests(unittest.TestCase):
                 exit_code = cli_main(["doctor", "--json"])
             self.assertEqual(exit_code, 0)
             doc_data = json.loads(buf.getvalue())
-            self.assertEqual(doc_data["version"], "0.2.1")
+            from src.cli import VERSION
+
+            self.assertEqual(doc_data["version"], VERSION)
             self.assertIn("compilers", doc_data)
 
     def test_cli_engine_disclosure(self) -> None:

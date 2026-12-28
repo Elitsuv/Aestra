@@ -127,7 +127,7 @@ def _get_version() -> str:
             )
             if match:
                 return match.group(1).strip()
-    return "0.2.1"
+    return "1.2.0"
 
 
 def parse_local_changelog(
@@ -988,7 +988,7 @@ _APP_HTML_TEMPLATE = r"""<!DOCTYPE html>
         <path d="M12 6.5L16.8 17.5H14.5L13.5 15H10.5L9.5 17.5H7.2L12 6.5ZM11.2 13H12.8L12 10.6L11.2 13Z" fill="url(#ag)"/>
       </svg>
       <span>Aestra Studio</span>
-      <span id="versionBadge" class="badge">v0.2.1</span>
+      <span id="versionBadge" class="badge">v1.2.0</span>
       <span id="engineBadge" class="badge">Engine: ...</span>
       <span id="healthBadge" class="badge">Checking...</span>
     </div>

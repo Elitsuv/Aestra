@@ -11,13 +11,13 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License" /></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%2B-brightgreen.svg" alt="Python Version" /></a>
-  <a href="https://github.com/Elitsuv/Aestra/releases"><img src="https://img.shields.io/badge/release-v0.2.1-blue.svg" alt="Release v0.2.1" /></a>
+  <a href="https://github.com/Elitsuv/Aestra/releases"><img src="https://img.shields.io/badge/release-v1.2.0-blue.svg" alt="Release v1.2.0" /></a>
   <a href="https://github.com/Elitsuv/Aestra/actions/workflows/ci.yml"><img src="https://github.com/Elitsuv/Aestra/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
 </p>
 
 ---
 
-> **Release `v0.2.1`:** Current `0.2.x` release series; bug reports and feedback are welcome.
+> **Release `v1.2.0`:** Current `1.2.x` release series; bug reports and feedback are welcome.
 
 Aestra is a local execution sandbox and competitive programming test runner built to enforce CPU time, peak memory, and output limits deterministically. It uses a compiled Rust POSIX core (`aestra_core`) on Linux/macOS and a zero-compiler Windows kernel fallback (`SubprocessEngine`), while keeping `--json` output strictly structured for scripts, editors, and CI pipelines.
 
@@ -35,7 +35,7 @@ Aestra is a local execution sandbox and competitive programming test runner buil
 
 ### Windows (Native MSI Installer)
 
-Download `Aestra-Setup-0.2.1.msi` (or `Aestra-Setup.msi`) from [GitHub Releases](https://github.com/Elitsuv/Aestra/releases) and run the installer, or install via `winget`:
+Download `Aestra-Setup-1.2.0.msi` (or `Aestra-Setup.msi`) from [GitHub Releases](https://github.com/Elitsuv/Aestra/releases) and run the installer, or install via `winget`:
 
 ```powershell
 winget install Aestra.Aestra
