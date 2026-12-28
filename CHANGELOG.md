@@ -7,13 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-28
+
 ### Added
-- Planned `v0.2.1` hardening: JSON output contract snapshots and multi-worker determinism tests.
-- Windows `PATH` & install diagnostics in `aestra doctor` with exact recovery guidance.
-- Repeatable release checklist (`RELEASE.md`) and version-sync verification (`scripts/check_version_sync.py`).
+- Offline glassmorphic **Aestra Studio** desktop app (`aestra app` / `aestra gui`) with zero external downloads or APIs, code editor, testcase manager, Run/Test/Fuzz/Minimize, pre-flight system health modal, local `CHANGELOG.md` updates panel, and Windows Taskbar-pinnable shortcuts (#61).
+- Terminal quickstart UX (`src/quickstart.py`), language setup, omitted-path auto-detection, and updated documentation (#58).
+- Start Menu shortcuts (`Aestra`, `Aestra CLI`, `Uninstall Aestra`) and packaged `CHANGELOG.md` / `README.md` in the Windows MSI installer (#62).
+- JSON output contract snapshot tests and multi-worker determinism checks (#56).
+- Windows `PATH` & install diagnostics in `aestra doctor` with exact recovery guidance (#55).
+- Repeatable release checklist (`RELEASE.md`) and version/MSI manifest sync checks (`scripts/check_version_sync.py`) (#57).
 
 ### Fixed
-- Clear non-traceback validation errors for empty, whitespace-only, and UTF-8 BOM-only source files (including `--json` error parity).
+- POSIX sandbox pipe FD leaks, `setpgid` + process-group `SIGKILL`, non-blocking `>64KB` stdin `poll()`, `output_limit_bytes` enforcement, macOS `ru_maxrss` scaling, and `SubprocessEngine` bounded output streaming with Windows `GetProcessTimes` CPU timing (#60).
+- `aestra uninstall` now queries the Windows Uninstall registry for the installed MSI `ProductCode` instead of passing `UpgradeCode` (#62).
+- `aestra.bat` wraps `PYTHONPATH` in `setlocal` so it does not leak into the caller's shell (#62).
+- Clear non-traceback validation errors for empty, whitespace-only, and UTF-8 BOM-only source files (including `--json` error parity) (#54).
 
 ## [1.1.2] - 2026-11-07
 
