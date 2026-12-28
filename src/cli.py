@@ -1234,9 +1234,60 @@ def doctor_command(args: argparse.Namespace | None = None) -> int:
     return 0
 
 
+def _find_windows_msi_product_code() -> str | None:
+    """Looks up the installed Aestra MSI ProductCode GUID from the Windows registry."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import winreg
+    except ImportError:
+        return None
+
+    uninstall_roots = [
+        (
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+        (
+            winreg.HKEY_LOCAL_MACHINE,
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+        (
+            winreg.HKEY_LOCAL_MACHINE,
+            r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+    ]
+    for hive, subkey_path in uninstall_roots:
+        try:
+            with winreg.OpenKey(hive, subkey_path) as root_key:
+                count = winreg.QueryInfoKey(root_key)[0]
+                for idx in range(count):
+                    try:
+                        name = winreg.EnumKey(root_key, idx)
+                        with winreg.OpenKey(root_key, name) as app_key:
+                            display_name, _ = winreg.QueryValueEx(
+                                app_key, "DisplayName"
+                            )
+                            if (
+                                isinstance(display_name, str)
+                                and display_name.strip().lower() == "aestra"
+                                and name.startswith("{")
+                                and name.endswith("}")
+                            ):
+                                return name
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return None
+
+
 def uninstall_command(_args: argparse.Namespace | None = None) -> int:
     """Launches the clean native uninstallation wizard for Aestra."""
-    install_dir = Path(sys.prefix)
+    package_root = Path(__file__).resolve().parent.parent
+    install_dir = (
+        package_root if (package_root / "aestra.bat").exists() else Path(sys.prefix)
+    )
     if not (install_dir / "aestra.bat").exists():
         fallback_dir = Path.home() / "AppData" / "Local" / "Programs" / "Aestra"
         if fallback_dir.exists():
@@ -1274,18 +1325,20 @@ def uninstall_command(_args: argparse.Namespace | None = None) -> int:
 
     if sys.platform == "win32":
         launched_msi = False
-        try:
-            print(
-                f"  {Color.CYAN}[*] Opening Windows Uninstallation Wizard...{Color.RESET}"
-            )
-            res = subprocess.run(
-                ["msiexec.exe", "/x", "{C8B7A124-4B29-4F58-8C61-5B26E50D6B19}"],
-                check=False,
-            )
-            if res.returncode == 0:
-                launched_msi = True
-        except (OSError, subprocess.SubprocessError):
-            pass
+        product_code = _find_windows_msi_product_code()
+        if product_code:
+            try:
+                print(
+                    f"  {Color.CYAN}[*] Opening Windows Uninstallation Wizard ({product_code})...{Color.RESET}"
+                )
+                res = subprocess.run(
+                    ["msiexec.exe", "/x", product_code],
+                    check=False,
+                )
+                if res.returncode == 0:
+                    launched_msi = True
+            except (OSError, subprocess.SubprocessError):
+                pass
 
         if not launched_msi:
             try:

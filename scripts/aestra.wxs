@@ -38,6 +38,11 @@
           <File Id="LicFile" Source="LICENSE" KeyPath="yes" />
         </Component>
 
+        <Component Id="DocsMetadata" Guid="C9D0E1F2-3456-7890-1ABC-DEF012345686">
+          <File Id="ChangelogFile" Source="CHANGELOG.md" KeyPath="yes" />
+          <File Id="ReadmeFile" Source="README.md" />
+        </Component>
+
         <Directory Id="AssetsFolder" Name="assets">
           <Component Id="AssetsComponent" Guid="E2F3A4B5-3456-7890-1ABC-DEF012345682">
             <File Id="AestraIco" Source="assets\aestra.ico" KeyPath="yes" />
@@ -71,12 +76,47 @@
       </Directory>
     </StandardDirectory>
 
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AestraMenuFolder" Name="Aestra">
+        <Component Id="StartMenuShortcutsComponent" Guid="E6F7A8B9-7890-1234-5ABC-DEF012345687">
+          <Shortcut Id="StartMenuAppShortcut"
+                    Name="Aestra"
+                    Description="Launch Aestra Desktop Studio"
+                    Target="[INSTALLFOLDER]aestra.bat"
+                    Arguments="app --detached"
+                    WorkingDirectory="INSTALLFOLDER"
+                    Icon="AestraIcon" />
+          <Shortcut Id="StartMenuCliShortcut"
+                    Name="Aestra CLI"
+                    Description="Launch Aestra Interactive Terminal"
+                    Target="[INSTALLFOLDER]aestra.bat"
+                    Arguments="interactive"
+                    WorkingDirectory="INSTALLFOLDER"
+                    Icon="AestraIcon" />
+          <Shortcut Id="StartMenuUninstallShortcut"
+                    Name="Uninstall Aestra"
+                    Description="Uninstall Aestra from this computer"
+                    Target="[System64Folder]msiexec.exe"
+                    Arguments="/x [ProductCode]"
+                    Icon="AestraIcon" />
+          <RemoveFolder Id="RemoveAestraMenuFolder" On="uninstall" />
+          <RegistryValue Root="HKCU"
+                         Key="Software\Aestra"
+                         Name="StartMenuShortcuts"
+                         Type="integer"
+                         Value="1"
+                         KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
     <StandardDirectory Id="DesktopFolder">
       <Component Id="DesktopShortcutComponent" Guid="D5E6F7A8-6789-0123-4ABC-DEF012345685">
         <Shortcut Id="DesktopShortcut"
                   Name="Aestra"
                   Description="Aestra - Deterministic CP Execution Sandbox"
                   Target="[INSTALLFOLDER]aestra.bat"
+                  Arguments="app --detached"
                   WorkingDirectory="INSTALLFOLDER"
                   Icon="AestraIcon" />
         <RegistryValue Root="HKCU"
@@ -92,9 +132,11 @@
       <ComponentRef Id="MainExecutable" />
       <ComponentRef Id="PyprojectToml" />
       <ComponentRef Id="LicenseFile" />
+      <ComponentRef Id="DocsMetadata" />
       <ComponentRef Id="AssetsComponent" />
       <ComponentRef Id="SrcInit" />
       <ComponentRef Id="SrcCoreFiles" />
+      <ComponentRef Id="StartMenuShortcutsComponent" />
       <ComponentRef Id="DesktopShortcutComponent" />
     </Feature>
   </Package>
