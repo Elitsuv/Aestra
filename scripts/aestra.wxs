@@ -54,6 +54,7 @@
           <Component Id="SrcInit" Guid="F3A4B5C6-4567-8901-2ABC-DEF012345683">
             <File Id="InitPy" Source="src\__init__.py" KeyPath="yes" />
             <File Id="MainPy" Source="src\__main__.py" />
+            <File Id="AppPy" Source="src\app.py" />
             <File Id="CheckerPy" Source="src\checker.py" />
             <File Id="CliPy" Source="src\cli.py" />
             <File Id="CompilerPy" Source="src\compiler.py" />
