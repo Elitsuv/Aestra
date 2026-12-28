@@ -12,6 +12,7 @@ from src.engine import (
     NativeEngine,
     SubprocessEngine,
     _kill_process_tree,
+    _measure_windows_cpu_time_ms,
     get_engine,
     get_sanitized_environment,
 )
@@ -93,6 +94,32 @@ class EngineTests(unittest.TestCase):
             self.assertFalse(NativeEngine.is_available())
             res = NativeEngine().execute(Path(sys.executable), ExecutionLimits())
             self.assertEqual(res.status, ExecutionStatus.INTERNAL_ERROR)
+
+    def test_large_stdin_and_bounded_output_flood(self) -> None:
+        engine = SubprocessEngine()
+        large_in = "A" * (128 * 1024)
+        res_in = engine.execute(
+            Path(sys.executable),
+            ExecutionLimits(time_limit_ms=3000, memory_limit_mb=256),
+            input_data=large_in,
+            args=["-c", "import sys; data = sys.stdin.read(); print(len(data))"],
+        )
+        self.assertEqual(res_in.status, ExecutionStatus.OK)
+        self.assertEqual(res_in.stdout.strip(), str(len(large_in)))
+
+        res_flood = engine.execute(
+            Path(sys.executable),
+            ExecutionLimits(
+                time_limit_ms=3000, memory_limit_mb=256, output_limit_bytes=120
+            ),
+            args=["-c", "import sys; sys.stdout.write('X' * 500000)"],
+        )
+        self.assertEqual(res_flood.status, ExecutionStatus.OUTPUT_LIMIT_EXCEEDED)
+        self.assertIn("[TRUNCATED - OUTPUT LIMIT EXCEEDED]", res_flood.stdout)
+        self.assertLess(len(res_flood.stdout), 300)
+
+    def test_windows_cpu_time_helper_safe_on_invalid_handle(self) -> None:
+        self.assertIsNone(_measure_windows_cpu_time_ms(-1))
 
 
 if __name__ == "__main__":
